@@ -1,3 +1,4 @@
+@font-face { font-family: Geist; font-weight: 100 900; font-style: normal; font-display: swap; src: url(vendor/fonts/geist-latin-wght-normal.woff2) format('woff2'); }
 @font-face { font-family: Roboto; font-weight: 400; font-style: normal; font-display: swap; src: url(vendor/fonts/roboto-latin-400-normal.woff2) format('woff2'); }
 @font-face { font-family: Roboto; font-weight: 500; font-style: normal; font-display: swap; src: url(vendor/fonts/roboto-latin-500-normal.woff2) format('woff2'); }
 @font-face { font-family: Roboto; font-weight: 700; font-style: normal; font-display: swap; src: url(vendor/fonts/roboto-latin-700-normal.woff2) format('woff2'); }
@@ -10,13 +11,14 @@
   --brand: #013a7b; --brand-red: #cb1b36; --brand-green: #3d9c02; --brand-sky: #dee9f5;
   --good: #107c10; --warn: #bc4b09; --bad: #c50f1f;
   --glass: rgba(245, 245, 245, .92);
-  --shadow-1: 0 0 2px rgba(0, 0, 0, .12), 0 1px 2px rgba(0, 0, 0, .14);
-  --shadow-2: 0 0 8px rgba(0, 0, 0, .12), 0 8px 16px rgba(0, 0, 0, .14);
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, .06);
+  --shadow-2: 0 2px 6px rgba(16, 24, 40, .06), 0 12px 28px rgba(16, 24, 40, .12);
   --heat-empty: #e8e8e8;
   --r-sm: 4px; --r: 6px; --r-lg: 8px;
-  --ease: cubic-bezier(.2, .8, .2, 1);
-  --font: "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Segoe UI Variable Display", "Segoe UI", Roboto, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --ease: cubic-bezier(.22, 1, .36, 1); --d1: 120ms; --d2: 220ms; --d3: 420ms;
+  --e1: 4px; --e2: 8px; --e3: 12px; --e4: 16px; --e5: 20px; --e6: 24px; --e7: 32px; --r-xl: 14px;
+  --font: Geist, "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-display: Geist, "Segoe UI Variable Display", "Segoe UI", Roboto, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -842,3 +844,101 @@ dialog.cad { width: min(94vw, 540px); max-height: 92vh; overflow: auto; }
 .m3-rt { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: 3px 9px 3px 4px; border-radius: 999px; background: var(--accent); color: var(--accent-ink, #fff); box-shadow: var(--shadow-2); white-space: nowrap; will-change: transform; }
 .m3-rt b { display: grid; place-items: center; min-width: 22px; height: 22px; border-radius: 50%; background: rgba(255, 255, 255, .92); color: #111; font: 700 12px var(--font-display); }
 .m3-rt span { font: 600 11.5px var(--font); } .m3-rt.longe span { display: none; }
+
+/* =====================================================================
+   v3 · acabamento e movimento (mantém a identidade: azul AP52, cantos pequenos, superfícies planas)
+   Referências: Linear (bordas finas, foco preciso), Ramp (hierarquia por tom), Vercel (números tabulares, borda no lugar de sombra),
+   Raycast (menu e diálogo rápidos), Stripe (gráficos limpos). Só transform/opacity/filter se movem.
+   ===================================================================== */
+:root { --spring: cubic-bezier(.34, 1.4, .64, 1); --ease-in: cubic-bezier(.4, 0, 1, 1); }
+body { font-size: 14px; font-feature-settings: "tnum" 1, "cv11" 1; letter-spacing: -.006em; }
+h1, h2, h3, .kpi .val, .donut .center b { font-feature-settings: "tnum" 1, "ss01" 1; }
+h1 { font-weight: 600; letter-spacing: -.028em; }
+td, .num, .kpi .val, .muro .v, .gon .t, .shelf .vl { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+
+/* controles: resposta imediata, nada de salto */
+button, .btn { transition: background-color var(--d1), border-color var(--d1), color var(--d1), transform var(--d1) var(--ease), box-shadow var(--d2) var(--ease), filter var(--d1); }
+button.primary, .btn.primary { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 1px 2px color-mix(in srgb, var(--brand) 40%, transparent); }
+button.primary:hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 4px 12px color-mix(in srgb, var(--accent) 32%, transparent); }
+button:active:not(:disabled), .btn:active { transform: scale(.97); }
+input:focus, select:focus { box-shadow: inset 0 -2px 0 var(--accent), 0 0 0 3px var(--accent-soft); }
+
+/* cartões: a borda reage, a sombra não pesa */
+.card { transition: border-color var(--d2) var(--ease), box-shadow var(--d2) var(--ease); }
+.card:hover { border-color: var(--line-2); }
+.card.kpi { background-image: linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 55%); }
+.kpi .lbl { color: var(--muted); }
+.kpi .val { font-size: 32px; letter-spacing: -.035em; }
+.row.click { transition: background-color var(--d1), padding var(--d2) var(--ease); }
+.row.click:hover { background: color-mix(in srgb, var(--accent) 6%, var(--surface-2)); }
+
+/* menu lateral: marcador que desliza de um item ao outro (posição vem do JS: pintaNav) */
+.side { isolation: isolate; }
+.nav-pilula { position: absolute; z-index: -1; left: 14px; right: 14px; top: 0; height: 40px; border-radius: var(--r-sm); background: var(--accent-soft); pointer-events: none; opacity: 0; transform: translateY(var(--py, 0)); transition: transform .42s var(--ease), height .42s var(--ease), opacity .2s; }
+.nav-pilula.on { opacity: 1; }
+.nav-pilula.parada { transition: none; }
+.side.com-pilula .nav[aria-current=page] { background: transparent; }
+.nav .ic { transition: transform var(--d2) var(--spring), color var(--d1); }
+.nav:hover .ic { transform: scale(1.1); }
+.nav[aria-current=page] .ic { color: var(--accent); }
+.nav-grp { font-size: 11.5px; letter-spacing: .01em; color: var(--faint); padding-top: 18px; }
+.brand .logo { transition: transform .35s var(--spring); }
+.brand:hover .logo { transform: rotate(-5deg) scale(1.06); }
+@media (max-width: 900px) { .nav-pilula { display: none; } .side.com-pilula .nav[aria-current=page] { background: var(--accent-soft); } }
+
+/* topo: a linha e a sombra aparecem quando a página rola (sem JS; sem suporte, fica só a linha) */
+@supports (animation-timeline: scroll()) {
+  .topbar { animation: topo-rola linear both; animation-timeline: scroll(root); animation-range: 0 60px; }
+  @keyframes topo-rola { from { box-shadow: 0 0 0 transparent; } to { box-shadow: 0 6px 18px -10px rgba(16, 24, 40, .28); } }
+}
+.sync .dot-s { animation-duration: 3s; }
+
+/* entrada de tela: sai rápido, entra com leve desfoque que assenta */
+::view-transition-old(pagina) { animation: vt-sai .16s var(--ease-in) both; }
+::view-transition-new(pagina) { animation: vt-entra .38s var(--ease) both; }
+@keyframes vt-sai { to { opacity: 0; transform: translateX(calc(var(--vt-dir, 1) * -22px)); filter: blur(2px); } }
+@keyframes vt-entra { from { opacity: 0; transform: translateX(calc(var(--vt-dir, 1) * 30px)); filter: blur(2px); } }
+
+/* cascata da tela: 8 degraus de 45ms, o resto entra junto (nada demora mais que meio segundo) */
+.reveal { animation: rise .55s var(--ease) both; animation-delay: calc(min(var(--i, 0), 8) * 45ms); }
+
+/* gráficos: cada fatia do donut abre uma depois da outra */
+.donut circle.seg-arc { transition: stroke-dasharray 1s var(--ease), stroke-dashoffset 1s var(--ease), opacity var(--d2), stroke-width var(--d2); }
+.donut circle.seg-arc:nth-of-type(2) { transition-delay: .08s, .08s, 0s, 0s; } .donut circle.seg-arc:nth-of-type(3) { transition-delay: .16s, .16s, 0s, 0s; }
+.donut circle.seg-arc:nth-of-type(4) { transition-delay: .24s, .24s, 0s, 0s; } .donut circle.seg-arc:nth-of-type(5) { transition-delay: .32s, .32s, 0s, 0s; }
+.donut circle.seg-arc:nth-of-type(n+6) { transition-delay: .4s, .4s, 0s, 0s; }
+.muro .col { animation-duration: .9s; }
+.muro .b:hover .col { transform: scaleY(1.02); }
+.meter i, .fr-bar i { animation-duration: 1s; }
+
+/* valor que mudou: pisca em azul suave e assenta (usado por piscar() em common.js) */
+.mudou { animation: mudou 1.4s var(--ease); border-radius: var(--r-sm); }
+@keyframes mudou { 0% { background: color-mix(in srgb, var(--accent) 28%, transparent); } 100% { background: transparent; } }
+.nav .badge-n.mudou { animation: badge-mola .5s var(--spring); }
+@keyframes badge-mola { 0% { transform: scale(.6); } 100% { transform: none; } }
+
+/* diálogo, toast e folha: entram com mola curta */
+dialog { animation: dlg3 .32s var(--ease); }
+dialog::backdrop { backdrop-filter: blur(3px); animation: fade .25s; }
+@keyframes dlg3 { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+.toast { animation: toast3 .45s var(--spring); }
+@keyframes toast3 { from { opacity: 0; transform: translate(-50%, 18px) scale(.96); } to { opacity: 1; transform: translateX(-50%); } }
+
+/* coletor: confirmação sem flash (cresce e some em azul, sem branco, sem tremor) */
+@keyframes gavflash { from { background: rgba(90, 155, 240, .22); } to { background: transparent; } }
+.gav.flash .gav-bar { animation: gavflash .8s var(--ease); }
+
+/* carregando: o brilho passa mais devagar */
+.skeleton::after { animation-duration: 1.8s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-pilula { transition: none; } .mudou, .nav .badge-n.mudou { animation: none; }
+  .topbar { animation: none; } .brand:hover .logo, .nav:hover .ic { transform: none; }
+}
+
+/* Geist é mais larga que Segoe: o valor do KPI se ajusta à largura do cartão e as legendas do muro não se sobrepõem */
+.card.kpi { container-type: inline-size; }
+.kpi .val { font-size: clamp(20px, 12.5cqi, 32px); white-space: nowrap; }
+.muro .m, .muro .v { letter-spacing: -.03em; }
+@media (max-width: 1100px) { .muro { gap: 3px; } .muro .m { font-size: 9.5px; } .muro .v { font-size: 9.5px; } }

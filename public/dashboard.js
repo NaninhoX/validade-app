@@ -47,7 +47,21 @@ function pintaNav(nome) {
   $$('.nav[data-r], .sheet-item[data-r]').forEach(a => { if (a.dataset.r === nome) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   const sec = ['mov', 'config', 'conferencias'].includes(nome);
   const mb = $('#maisBtn'); if (sec) mb.setAttribute('aria-current', 'page'); else mb.removeAttribute('aria-current');
+  movePilula();
 }
+// marcador do menu lateral: desliza até o item ativo (só no menu lateral; no celular o menu é a barra de baixo)
+function movePilula(sem) {
+  const p = $('#pilula'), side = $('.side'), a = $('.side .nav[aria-current=page]');
+  if (!p || !side) return;
+  if (!a || a.offsetParent === null || getComputedStyle(p).display === 'none') { p.classList.remove('on'); side.classList.remove('com-pilula'); return; }
+  const primeira = !p.classList.contains('on');
+  p.classList.toggle('parada', !!sem || primeira);
+  p.style.setProperty('--py', a.offsetTop + 'px'); p.style.height = a.offsetHeight + 'px';
+  if (primeira) { void p.offsetWidth; p.classList.add('on'); requestAnimationFrame(() => p.classList.remove('parada')); }
+  side.classList.add('com-pilula');
+}
+window.addEventListener('resize', () => movePilula(true));
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => movePilula(true));
 function fechaMais() { $('#maisSheet').hidden = true; $('#maisBack').hidden = true; $('#maisBtn').setAttribute('aria-expanded', 'false'); }
 function alternaMais() { const abre = $('#maisSheet').hidden; $('#maisSheet').hidden = !abre; $('#maisBack').hidden = !abre; $('#maisBtn').setAttribute('aria-expanded', String(abre)); }
 
@@ -107,7 +121,7 @@ window.addEventListener('hashchange', rota);
 async function carregaResumo() {
   S.resumo = await api('/api/resumo');
   const venc = S.resumo.por_status[0]?.lotes || 0;
-  const b = $('#nVenc'); b.hidden = !venc; b.textContent = venc;
+  const b = $('#nVenc'); const antes = b.textContent; b.hidden = !venc; b.textContent = venc; if (antes && antes !== String(venc)) piscar(b);
   return S.resumo;
 }
 

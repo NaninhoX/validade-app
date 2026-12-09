@@ -114,17 +114,20 @@ function toast(msg, tipo = '', ms = 3500) {
 function uuid() { return (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2)); }
 
 // número que "sobe" até o valor (respeita prefers-reduced-motion)
-function contar(el, alvo, fmt = int, ms = 900) {
+function contar(el, alvo, fmt = int, ms = 800) {
   if (alvo === null || alvo === undefined) { el.textContent = '—'; return; }
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = fmt(alvo); return; }
   const t0 = performance.now();
   const passo = t => {
-    const p = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - p, 4);
+    const p = Math.min(1, (t - t0) / ms), e = p >= 1 ? 1 : 1 - Math.pow(2, -10 * p);
     el.textContent = fmt(alvo * e);
     if (p < 1) requestAnimationFrame(passo); else el.textContent = fmt(alvo);
   };
   requestAnimationFrame(passo);
 }
+
+// valor que mudou: pisca em azul suave e assenta (respeita prefers-reduced-motion pelo CSS)
+function piscar(el) { if (!el) return; el.classList.remove('mudou'); void el.offsetWidth; el.classList.add('mudou'); setTimeout(() => el.classList.remove('mudou'), 1500); }
 
 // Mesma regra do servidor: mês/ano => último dia do mês.
 function parseData(v) {

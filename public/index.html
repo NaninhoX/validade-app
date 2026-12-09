@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#013a7b">
 <script>try{var d=document.documentElement,t=JSON.parse(localStorage.getItem("tema")||"null"),n=JSON.parse(localStorage.getItem("densidade")||"null"),l=JSON.parse(localStorage.getItem("lateral")||"null");if(t==="claro")d.dataset.theme="light";else if(t==="escuro")d.dataset.theme="dark";if(n==="compacto")d.classList.add("compacto");if(l==="trilho")d.classList.add("trilho")}catch(e){}</script>
+<link rel="preload" href="vendor/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="manifest" href="manifest.webmanifest">
 <title>Controle de Validade</title>
 <link rel="icon" href="icon.svg">
@@ -18,6 +19,7 @@
 <body>
 <div class="app">
   <aside class="side" aria-label="Navegação">
+    <span class="nav-pilula" id="pilula" aria-hidden="true"></span>
     <div class="brand"><div class="logo" id="logo"></div><div><b>Validade</b><span>Loja AP52 · São Pedro</span></div></div>
     <nav class="navlist" aria-label="Seções">
       <div class="nav-grp">Painel</div>
