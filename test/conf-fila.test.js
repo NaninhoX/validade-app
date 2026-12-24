@@ -6,7 +6,7 @@ const item = (id='a', operador='ANA',conf=1) => ({conf,metodo:'POST',url:'/api/c
 function simula(api, confFila=[item()]) {
   const dados = {confFila};
   const S={login:true,op:'ANA',identificado:true};
-  const ctx={api,S,navigator:{onLine:true},window:{addEventListener(){}},setInterval(){},setTimeout(){},toast(){},
+  const ctx={api,S,agoraLoja:Date.now,navigator:{onLine:true},window:{addEventListener(){}},setInterval(){},setTimeout(){},toast(){},
     lsGet:(k,d)=>structuredClone(dados[k]??d),lsSet:(k,v)=>dados[k]=v,
     localStorage:{setItem:(k,v)=>dados[k]=JSON.parse(v)},Fila:{adiavel:e=>e.status>=500,atualiza(){}}};
   const c=vm.runInNewContext(src+'\nConferencias',ctx);

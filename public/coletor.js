@@ -20,7 +20,10 @@ const Fila = (() => {
   const remove = body => grava('fila', ler().filter(item => item.client_id !== body.client_id));
   const descarta = body => { grava('rejeitados', rejeitados().filter(item => item.body.client_id !== body.client_id)); atualiza(); };
 
-  const refaz = body => { guarda(body); descarta(body); enviar(); };   // recusado volta para a fila com o mesmo client_id
+  const revisar = r => r?.conflito || /layout.*mudou|saldo mudou|conte de novo/i.test(r?.erro || '');
+  const refaz = body => {
+    if (revisar(rejeitados().find(r => r.body.client_id === body.client_id))) return;
+    guarda(body); descarta(body); enviar(); };   // recusado volta para a fila com o mesmo client_id
 
   const pendencias = () => ler().length + lsGet('confFila', []).length + lsGet('confRondas', []).length;
   function atualiza() {
@@ -34,7 +37,9 @@ const Fila = (() => {
     const rej = rejeitados(), box = $('#rejeitados');
     if (box) {
       box.hidden = !rej.length;
-      box.innerHTML = rej.length ? `<b>${rej.length} lançamento(s) recusado(s)</b>` + rej.map(r => `<div style="margin-top:8px">${esc(r.rotulo || r.body.ean || 'lote ' + r.body.lote_id)} — ${esc(r.erro)} <button class="sm" data-refaz="${esc(r.body.client_id)}">tentar de novo</button> <button class="sm" data-descarta="${esc(r.body.client_id)}">descartar</button></div>`).join('') : '';
+      box.innerHTML = rej.length ? `<b>${rej.length} lançamento(s) recusado(s)</b>` + rej.map(r => `<div style="margin-top:8px">${esc(r.rotulo || r.body.ean || 'lote ' + r.body.lote_id)} — ${esc(r.erro)} ${revisar(r)
+        ? `<button class="sm" data-revisar="${esc(r.body.client_id)}">Conferir endereço</button>`
+        : `<button class="sm" data-refaz="${esc(r.body.client_id)}">tentar de novo</button>`} <button class="sm" data-descarta="${esc(r.body.client_id)}">descartar</button></div>`).join('') : '';
     }
   }
 
@@ -54,7 +59,7 @@ const Fila = (() => {
         if (adiavel(e)) return false;
         const rej = rejeitados();
         if (!rej.some(item => item.body.client_id === body.client_id)) {
-          rej.push({ body, erro: e.message, rotulo: rotulos.get(body.client_id) });
+          rej.push({ body, erro: e.message, conflito: e.status === 409 && ['CONTAGEM', 'AJUSTE'].includes(body.tipo), rotulo: rotulos.get(body.client_id) });
           grava('rejeitados', rej);
         }
         remove(body);
@@ -119,7 +124,7 @@ const Fila = (() => {
     atualiza(); enviar();
   }
 
-  return { ler, rejeitados, atualiza, enviar, inicia, guarda, enviarLeitura, adiavel, despacha, descarta, refaz };
+  return { ler, rejeitados, atualiza, enviar, inicia, guarda, enviarLeitura, adiavel, despacha, descarta, refaz, revisar };
 })();
 
 const Coletor = (() => {
@@ -132,7 +137,28 @@ const Coletor = (() => {
   const enter = {};
 
   const nome = () => (typeof S !== 'undefined' && S.op) || 'COLETOR';
-  const comLayout = (body, layout) => (layout ? { ...body, layout } : body);
+  // A versão inicial é uma string vazia válida. Não a substitua pela versão atual.
+  const comLayout = (body, layout) => ({ ...body, layout: layout ?? '' });
+  function saldoVisto(it) {
+    if (it?.qtd == null) return {};
+    return { saldo_visto: it.qtd, atualizado_visto: it.atualizado_em };
+  }
+  function loteDaEntrada(body, produto) {
+    if (!produto?.produto?.ean || kEan(produto.produto.ean) !== kEan(body.ean)) return undefined;
+    const lote = body.lote.trim().toUpperCase() || 'S/L';
+    return produto.lotes?.find(l => l.lote === lote && l.validade === body.validade && l.endereco === body.endereco);
+  }
+  const saldoDaEntrada = (body, produto) => (body.tipo === 'CONTAGEM' ? saldoVisto(loteDaEntrada(body, produto)) : {});
+
+  // Últimos lançamentos deste aparelho em cada lote. A contagem seguinte diz quais são, e o servidor não os confunde com movimento
+  // de outra pessoa. Vale também para o que ainda está na fila.
+  const chaveLote = l => [kEan(l.ean), l.lote, l.validade, l.endereco].join('|');
+  const passosDe = l => lsGet('passos', []).find(p => p[0] === chaveLote(l))?.[1] || [];
+  function guardaPasso(lotes, id) {
+    let todos = lsGet('passos', []);
+    for (const l of lotes) { const k = chaveLote(l), ids = passosDe(l); todos = [...todos.filter(p => p[0] !== k), [k, [...ids, id].slice(-20)]]; }
+    lsSet('passos', todos.slice(-300));
+  }
 
   // ---------- som / vibração ----------
   function beep(ok = true) {
@@ -149,8 +175,11 @@ const Coletor = (() => {
   let ultimoPedido = '';       // resposta atrasada de um lançamento antigo não troca o "Desfazer" do mais novo
 
   // depois(r): o servidor confirmou (na hora ou depois). recusado(): recusou depois que a tela já tinha seguido.
-  async function lancar(body, { rotulo = '', depois, recusado, espera = ESPERA } = {}) {
-    body = { client_id: uuid(), operador: nome(), ts: new Date().toISOString(), ...body };
+  // lotes: os lotes em que o lançamento mexe (na mudança de endereço, origem e destino).
+  async function lancar(body, { rotulo = '', depois, recusado, espera = ESPERA, lotes = [] } = {}) {
+    body = { client_id: uuid(), operador: nome(), ts: agoraLojaISO(), ...body };
+    const anteriores = body.tipo === 'CONTAGEM' && lotes.length ? passosDe(lotes[0]) : [];
+    if (anteriores.length) body.depois_de = anteriores;
     ultimoPedido = body.client_id;
     try { Fila.guarda(body); }
     catch {
@@ -158,9 +187,11 @@ const Coletor = (() => {
       let r;
       try { r = await Fila.enviarLeitura(body); }
       catch (e) { beep(false); throw Fila.adiavel(e) ? new Error('Não foi possível guardar a leitura no aparelho. Confira o saldo antes de repetir.') : e; }
+      guardaPasso(lotes, body.client_id);
       beep(true); depois?.(r);
       return r;
     }
+    guardaPasso(lotes, body.client_id);
     const tarde = ({ r, erro }) => {
       if (erro) {
         beep(false); toast(`Recusado pelo servidor: ${rotulo || body.ean || ''} — ${erro.message}`, 'bad', 8000);
@@ -171,7 +202,10 @@ const Coletor = (() => {
       if (body.client_id === ultimoPedido) depois?.(r);
     };
     const res = await Fila.despacha(body, { espera, tarde, rotulo });
-    if (res?.erro) { Fila.descarta(body); beep(false); throw res.erro; }      // recusa na hora: fica na tela para corrigir
+    if (res?.erro) {
+      if (!Fila.revisar(Fila.rejeitados().find(x => x.body.client_id === body.client_id))) Fila.descarta(body);
+      beep(false); throw res.erro;
+    }      // recusa na hora: fica na tela para corrigir
     Fila.atualiza(); beep(true);
     if (res) { depois?.(res.r); return res.r; }
     const u = $('#undo'); if (u) u.hidden = true; ultimo = null;            // o "Desfazer" anterior não se confunde com este, ainda não confirmado
@@ -308,7 +342,7 @@ const Coletor = (() => {
     const linhaGond = linha('Gôndola', gondolasConhecidas().map(g => `<button class="chip sq" data-g="${g}" aria-pressed="${q ? +q.g === g : false}" aria-label="Gôndola ${g}">${g}</button>`).join(''));
     $('#endChips').innerHTML = q && AREAS.includes(+q.g) ? linhaGond + '<div class="xs muted">Área livre: use só o número ou o pallet, ex.: 19-P1 (digite abaixo)</div>' : linhaGond +
       linha('Lado', ladosDe(q?.g || 1).map(l => `<button class="chip sq" data-lado="${l}" aria-pressed="${q?.lado === l}" title="${LADO_TXT[l]}">${l}</button>`).join('')) +
-      linha('Módulo', [1, 2, 3, 4, 5].map(n => `<button class="chip sq" data-nivel="${n}" aria-pressed="${q?.nivel === n}">${n}</button>`).join(''));
+      linha('Módulo', [1, 2, 3, 4, 5].map(n => `<button class="chip sq" data-nivel="${n}" aria-label="Módulo ${n}" aria-pressed="${q?.nivel === n}">${n}</button>`).join(''));
     lsSet('ultimoEnd', v);
   }
 
@@ -420,7 +454,8 @@ const Coletor = (() => {
     if (!ean) { toast('Bipe o produto', 'bad'); beep(false); return $('#ean').focus(); }
     if (!validade && !ilegivel) { toast('Validade inválida. Se não der para ler, toque em “Não consegui ler a validade”.', 'bad', 4500); beep(false); return $('#val').focus(); }
     if (!/^\d{1,5}$/.test(qtd) || (tipoEntrada === 'RECEBIMENTO' && +qtd < 1)) { toast(qtd.length > 5 ? 'Quantidade grande demais. Você bipou o código neste campo?' : 'Quantidade inválida', 'bad', 4500); beep(false); return $('#qtd').focus(); }
-    const body = comLayout({ tipo: tipoEntrada, ean, lote: $('#lote').value, validade, endereco, qtd: +qtd }, produtoAtual?.layout || lsGet('layoutCfg', ''));
+    const body = comLayout({ tipo: tipoEntrada, ean, lote: $('#lote').value, validade, endereco, qtd: +qtd }, produtoAtual?.layout ?? lsGet('layoutCfg', ''));
+    Object.assign(body, saldoDaEntrada(body, produtoAtual));
     if (ilegivel) body.validade_confirmar = true;           // entra com a validade mais curta conhecida e fica "a confirmar"
     if (produtoAtual && !produtoAtual.cadastrado) {
       if (!$('#cNome').value.trim()) { toast('Informe o nome do produto novo', 'bad'); beep(false); return $('#cNome').focus(); }
@@ -441,7 +476,7 @@ const Coletor = (() => {
         const box = $('#avisos'); if (box) box.innerHTML = (r.avisos || []).map(a => `<div class="aviso">${ico('alert')}<span>${esc(a)}</span></div>`).join('');
         if (r.grupo && $('#undo')) mostraUndo(r.grupo, `${recebe ? 'Recebido' : 'Contado'}: ${qtd} × ${nomeProd}`);
       };
-      const r = await lancar(body, { rotulo: `${qtd} × ${nomeProd}`, depois });
+      const r = await lancar(body, { rotulo: `${qtd} × ${nomeProd}`, depois, lotes: [{ ean, lote: body.lote.trim().toUpperCase() || 'S/L', validade, endereco }] });
       if (r.avisos?.length) beep(false);
       const feito = `${recebe ? '+' : '='}${qtd} ${nomeProd}`;
       toast(r.fila ? feito + ' · salvo no aparelho, aguardando o servidor' : feito, r.fila ? '' : 'ok', 2500);
@@ -486,7 +521,7 @@ const Coletor = (() => {
       const minhas = MINHAS.length && lsGet('rondaMinhas', true);
       const r = await api('/api/ronda?n=' + n + (minhas ? '&setores=' + MINHAS.join(',') : ''));
       if (!r.enderecos.length) { toast('Nada para conferir hoje — todos os endereços já foram vistos', 'ok', 4000); return; }
-      turno = { dia: hojeLocal(), n: r.enderecos.length, criado: Date.now(), fim: null, cobertura: r.cobertura, semEnd: (r.sem_endereco && r.sem_endereco.lotes) || 0, setores: r.setores || {}, nomes: r.nomes_gondolas || {}, minhas: !!minhas,
+      turno = { dia: hojeLocal(), n: r.enderecos.length, criado: agoraLoja(), fim: null, cobertura: r.cobertura, semEnd: (r.sem_endereco && r.sem_endereco.lotes) || 0, setores: r.setores || {}, nomes: r.nomes_gondolas || {}, minhas: !!minhas,
         itens: r.enderecos.map(e => ({ e: e.endereco, g: e.gondola, lotes: e.lotes, venc: e.vencidos, urg: e.urgentes, etq: e.etiquetar, dias: e.dias_sem, ok: e.valido, feito: false, pulou: false })),
         tally: novoTally() };
       salvaTurno(); emTurno = -1; desenhaDia();
@@ -584,7 +619,7 @@ const Coletor = (() => {
 
   function encerraTurno() {
     if (!turno) return;
-    turno.fim = Date.now(); salvaTurno(); emTurno = -1; mostraRonda('dia');
+    turno.fim = Math.max(turno.criado, agoraLoja()); salvaTurno(); emTurno = -1; mostraRonda('dia');
     if (typeof Conferencias !== 'undefined') Conferencias.registrarRonda(turno, nome());   // cria o resumo em Conferências (reenvia sozinho se estiver offline)
   }
 
@@ -618,7 +653,7 @@ const Coletor = (() => {
       if (!manter || rondaEnd !== r.endereco) { rondaFeitos = new Set(); bipados = new Set(); }
       // contagem que ainda está na fila deste aparelho vale na tela (o servidor pode não ter recebido)
       for (const p of Fila.ler()) if (p.tipo === 'CONTAGEM') { const it = r.itens.find(i => i.id === p.lote_id); if (it) { it.qtd = p.qtd; rondaFeitos.add(it.id); } }
-      rondaEnd = r.endereco; rondaLayout = r.layout || ''; rondaItens = r.itens.filter(i => i.qtd !== 0);
+      rondaEnd = r.endereco; rondaLayout = r.layout ?? ''; rondaItens = r.itens.filter(i => i.qtd !== 0);
       $('#rEnd').value = rondaEnd;
       const pos = emTurno >= 0 ? `<b>Endereço ${emTurno + 1} de ${turno.n}</b> · ` : '';
       $('#rInfo').innerHTML = pos + (descEndereco(rondaEnd) ? esc(descEndereco(rondaEnd)) + ' · ' : '') + (r.ultima_contagem ? `última contagem ${brDataHora(r.ultima_contagem)}` : 'nunca contado')
@@ -696,8 +731,8 @@ const Coletor = (() => {
   // opcoes.lote: confirmação em lote, não espera o servidor nem redesenha (quem chamou redesenha no fim)
   async function registra(it, qtd, motivo, tally, { lote = false, layout = rondaLayout } = {}) {
     const end = rondaEnd;
-    await lancar(comLayout({ tipo: 'CONTAGEM', lote_id: it.id, qtd, motivo }, layout), {
-      rotulo: `${qtd} × ${it.nome || it.ean} em ${end}`, espera: lote ? 0 : ESPERA,
+    await lancar(comLayout({ tipo: 'CONTAGEM', lote_id: it.id, ean: it.ean, qtd, motivo, ...saldoVisto(it) }, layout), {
+      rotulo: `${qtd} × ${it.nome || it.ean} em ${end}`, espera: lote ? 0 : ESPERA, lotes: [it],
       depois: r => { if (r.grupo && $('#undo')) mostraUndo(r.grupo, `${motivo.replace('Ronda: ', '')}: ${qtd} × ${it.nome}`, it.id, tally); },
       recusado: () => voltaAtras(end, it.id, tally),
     });
@@ -732,13 +767,10 @@ const Coletor = (() => {
       const alvo = outros[Math.max(0, outros.map(rot).indexOf(d.d))];
       if (!(await filaEnviada())) return;
       try {
-        const r = await api('/api/lotes/misturar', { method: 'POST', body: { origem_id: it.id, destino_id: alvo.id, qtd: +d.q } });
-        it.qtd -= +d.q; alvo.qtd += +d.q;
-        if (r.validade_alerta < alvo.validade) { alvo.misto = true; alvo.validade_efetiva = r.validade_alerta; }
-        if (it.qtd === 0) rondaItens = rondaItens.filter(x => x.id !== it.id);
+        await api('/api/lotes/misturar', { method: 'POST', body: { origem_id: it.id, destino_id: alvo.id, qtd: +d.q } });
         toast('Registrado. O lote ' + alvo.lote + ' agora vale pela validade mais curta.', 'ok', 3500);
-      } catch (e) { toast(e.message, 'bad', 5000); }
-      return desenhaRonda();
+        return carregaRonda(rondaEnd, true);       // os dois lotes mudaram no servidor: a próxima contagem parte do saldo novo
+      } catch (e) { toast(e.message, 'bad', 5000); return desenhaRonda(); }
     }
     if (a === 'cval') {
       const d = await dialogo({ titulo: 'Confirmar validade', sub: `${it.nome} · lote ${it.lote}`, campos: [{ id: 'v', label: 'Validade (DDMMAA, DD/MM/AAAA ou MM/AA)', valor: '', inputmode: 'numeric' }] });
@@ -778,7 +810,7 @@ const Coletor = (() => {
       if (!causa) return;
       const end = rondaEnd;
       await lancar(comLayout({ tipo: 'BAIXA', lote_id: it.id, qtd: it.qtd, motivo: 'RMA', causa }, layout), {
-        rotulo: `retirada de ${it.qtd} × ${it.nome} em ${end}`, recusado: () => voltaAtras(end, it.id, 'ret'),
+        rotulo: `retirada de ${it.qtd} × ${it.nome} em ${end}`, lotes: [it], recusado: () => voltaAtras(end, it.id, 'ret'),
         depois: r => { if (r.grupo && $('#undo')) mostraUndo(r.grupo, `Retirado: ${it.qtd} × ${it.nome}`, it.id, 'ret'); },
       });
       conta('ret');
@@ -788,7 +820,7 @@ const Coletor = (() => {
     if (a === 'etq') {
       const end = rondaEnd;
       await lancar(comLayout({ tipo: 'ETIQUETA', lote_id: it.id, desconto: it.desconto }, layout), {
-        rotulo: `etiqueta de ${it.nome} em ${end}`, recusado: () => voltaAtras(end, it.id, 'etq'),
+        rotulo: `etiqueta de ${it.nome} em ${end}`, lotes: [it], recusado: () => voltaAtras(end, it.id, 'etq'),
         depois: r => { if (r.grupo && $('#undo')) mostraUndo(r.grupo, `Etiquetado ${it.desconto}%: ${it.nome}`, null, 'etq'); },
       });
       it.etiquetado = true; it.etiquetar = false; conta('etq');
@@ -804,7 +836,7 @@ const Coletor = (() => {
       if (!parseEndereco(dest).valido) { toast('Destino fora do padrão (ex.: 7-B-2)', 'bad'); return; }
       const end = rondaEnd;
       await lancar(comLayout({ tipo: 'TRANSFERENCIA', lote_id: it.id, qtd: +q, endereco_destino: dest }, layout), {
-        rotulo: `mudança de ${q} × ${it.nome} para ${dest}`, recusado: () => voltaAtras(end, it.id, 'mov'),
+        rotulo: `mudança de ${q} × ${it.nome} para ${dest}`, lotes: [it, { ...it, endereco: dest }], recusado: () => voltaAtras(end, it.id, 'mov'),
         depois: r => { if (r.grupo && $('#undo')) mostraUndo(r.grupo, `Movido: ${q} × ${it.nome} → ${dest}`, null, 'mov'); },
       });
       conta('mov');
@@ -852,9 +884,21 @@ const Coletor = (() => {
       catch (e) { toast(e.message, 'bad', 5000); }
     });
     $('#rejeitados').addEventListener('click', e => {
-      const b = e.target.closest('button[data-refaz], button[data-descarta]'); if (!b) return;
-      const r = Fila.rejeitados().find(x => x.body.client_id === (b.dataset.refaz || b.dataset.descarta));   // pelo código: outra aba pode ter mudado a lista
-      if (r) (b.dataset.refaz ? Fila.refaz : Fila.descarta)(r.body);
+      const b = e.target.closest('button[data-revisar], button[data-refaz], button[data-descarta]'); if (!b) return;
+      const r = Fila.rejeitados().find(x => x.body.client_id === (b.dataset.revisar || b.dataset.refaz || b.dataset.descarta));   // pelo código: outra aba pode ter mudado a lista
+      if (!r) return;
+      if (b.dataset.revisar) {
+        // Consultar dados atuais sem copiar saldo antigo nem reenviar o lançamento.
+        setModo('busca', false);
+        $('#sLista').innerHTML = '';
+        $('#sEan').value = r.body.ean || '';
+        if (r.body.ean) enter.sEan(); else $('#sEan').focus();
+        $('#sEan').scrollIntoView({ block: 'center' });
+        toast('Confira o endereço, faça uma nova leitura e só então descarte a recusa antiga.', '', 8000);
+        return;
+      }
+      if (b.dataset.descarta && Fila.revisar(r) && !confirm('Já conferiu o saldo atual? Descartar remove apenas o aviso desta leitura recusada.')) return;
+      (b.dataset.refaz ? Fila.refaz : Fila.descarta)(r.body);
     });
 
     // entrada
@@ -969,7 +1013,7 @@ const Coletor = (() => {
       try {
         const r = await api('/api/produto/' + ean);
         if (!r.cadastrado) { beep(false); $('#bLista').innerHTML = '<p style="color:var(--bad)">EAN não cadastrado.</p>'; return; }
-        window.__baixaLotes = r.lotes; baixaLayout = r.layout || '';
+        window.__baixaLotes = r.lotes; baixaLayout = r.layout ?? '';
         $('#bLista').innerHTML = `<div class="prod"><b>${esc(r.produto.nome)}</b></div>` + (r.lotes.length ? r.lotes.map(l => `
           <div class="citem"><div><div class="pname">lote ${esc(l.lote)}</div><div class="muted small">${addr(l.endereco, l.endereco_ok)} · ${l.qtd} un.</div></div>
           <div style="text-align:right">${pill(l.status, l.cor)}<div class="small" style="margin-top:3px">${brData(l.validade)}</div></div>
@@ -980,13 +1024,13 @@ const Coletor = (() => {
     $('#bLista').addEventListener('click', async e => {
       const b = e.target.closest('button[data-b]');
       if (!b) return;
-      const l = window.__baixaLotes.find(x => x.id === +b.dataset.b), layout = baixaLayout || lsGet('layoutCfg', '');
+      const l = window.__baixaLotes.find(x => x.id === +b.dataset.b), layout = baixaLayout;
       CFG = CFG || await api('/api/config').catch(() => ({ motivos_baixa: ['Venda', 'Liquidação', 'RMA', 'Avaria', 'Furto', 'Retirada Preventiva', 'Doação', 'Outro'] }));
       const d = await Causa.dialogoBaixa({ sub: `lote ${l.lote} · saldo ${l.qtd}`, saldo: l.qtd, motivos: CFG.motivos_baixa, vencido: l.dias <= 0 });
       if (!d) return;
       try {
         const r = await lancar(comLayout({ tipo: 'BAIXA', lote_id: l.id, qtd: d.qtd, motivo: d.motivo, causa: d.causa }, layout), {
-          rotulo: `baixa de ${d.qtd} × lote ${l.lote}`,
+          rotulo: `baixa de ${d.qtd} × lote ${l.lote}`, lotes: [l],
           depois: x => { if (x.grupo && $('#undo')) mostraUndo(x.grupo, `Baixa: ${d.qtd} × lote ${l.lote} (${d.motivo})`); },
         });
         toast(r.fila ? 'Baixa salva no aparelho, aguardando o servidor' : 'Baixa registrada', r.fila ? '' : 'ok', 2500);

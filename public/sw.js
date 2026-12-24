@@ -1,5 +1,5 @@
 // Guarda a casca do app para abrir sem rede. As chamadas /api nunca passam pelo cache.
-const CACHE = 'validade-v67';
+const CACHE = 'validade-v71';
 const CASCA = ['/', '/app.css', '/coletor.css', '/common.js', '/tema.js', '/scanner.js', '/mapa.js', '/mapa3d.js', '/geom.js', '/coletor.js', '/causa.js', '/causa.css', '/folha.js', '/folha.css', '/auditoria.js', '/conferencias.js', '/offline.js', '/vendor/zxing.min.js', '/rma.js', '/tv.js', '/tv.css', '/planograma.js', '/planograma.css', '/tokens.css', '/complementos.css', '/lista-nota.js', '/conferencias.css', '/cadastro.js', '/estoque.js', '/dashboard.js', '/manifest.webmanifest', '/icon.svg', '/vendor/fonts/geist-latin-wght-normal.woff2', '/vendor/fonts/roboto-latin-400-normal.woff2', '/vendor/fonts/roboto-latin-500-normal.woff2', '/vendor/fonts/roboto-latin-700-normal.woff2'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CASCA)).then(() => self.skipWaiting())); });

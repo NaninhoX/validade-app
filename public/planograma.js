@@ -146,8 +146,8 @@
     const foco = el.contains(document.activeElement) ? document.activeElement.dataset.a || document.activeElement.id : null;
     const x = sel && (sel.tipo === 'mod' ? achaMod(sel.id) : achaItem(sel.id));
     if (!x) {
-      el.innerHTML = `<h2>Como mexer</h2>
-        <p class="small muted">Arraste o módulo pela testeira (a faixa com o endereço). Arraste o produto para outra prateleira ou módulo. Solte um módulo no número de outra gôndola para levá-lo.</p>
+      el.innerHTML = `<h2>Remanejar módulos</h2>
+        <p class="small muted">Arraste a faixa com o endereço para mudar o módulo de posição. Solte sobre o número de outra gôndola para transferi-lo. Selecione um módulo para dividir, juntar ou trocar de lugar.</p>
         <p class="small muted">Pelo teclado: Tab até o módulo ou produto e use as setas. No produto, + e − mudam as frentes.</p>
         <label class="f" for="plPadrao">Largura de uma frente sem medida (estimada)</label>
         <div class="pl-cm"><input id="plPadrao" type="number" min="2" max="100" step="0.5" value="${D.larguras.padrao}"><span>cm</span></div>`;
@@ -165,7 +165,7 @@
         <div class="pl-acoes">${bt('trocar', trocando === m.id ? 'Clique no outro módulo' : 'Trocar com outro')}${bt('duplicar', 'Duplicar', lista.length >= 10 ? 'disabled' : '')}
           ${bt('dividir', 'Dividir ao meio', lista.length >= 10 || m.largura < 40 ? 'disabled' : '')}${bt('juntar', 'Juntar com o da direita', i === lista.length - 1 || m.largura + (lista[i + 1]?.largura || 0) > 300 ? 'disabled' : '')}
           ${podeRemover ? bt('remover', 'Remover este módulo') : ''}</div>
-        <p class="xs muted">Duplicar divide o estoque do produto entre as cópias, pelas frentes.</p>`;
+        <p class="xs muted">No plano, duplicar distribui os produtos pelas frentes das cópias. O saldo da loja permanece igual até a aplicação.</p>`;
     } else {
       const { it, m, g, lado, i, k } = x, e = estoqueDe(it), medida = D.larguras.produtos[it.ean];
       el.innerHTML = `<h2>${esc(nomeProd(it.ean))}</h2>
@@ -486,7 +486,7 @@
   function htmlLista() {
     const p = plano(), n = p.mudancas.length, ok = p.mudancas.filter(m => p.feitos[m.chave]).length;
     const grupos = Object.keys(TITULOS).map(t => [t, p.mudancas.filter(m => m.tipo === t)]).filter(([, l]) => l.length);
-    return `<div class="pl-lista"><div class="pl-progresso"><b>${ok} de ${n} feitos</b><progress max="${n}" value="${ok}"></progress></div>
+    return `<div class="pl-lista"><div class="pl-progresso"><b>${ok} de ${n} feitos</b><progress max="${Math.max(1, n)}" value="${ok}"></progress></div>
       <p class="xs muted">Endereços de antes à esquerda, novos à direita. Prateleiras contadas de cima para baixo.</p>
       ${grupos.map(([t, l]) => `<h3>${TITULOS[t]}</h3><ol>${l.map(htmlPasso).join('')}</ol>`).join('')}</div>`;
   }
@@ -523,18 +523,20 @@
     const p = plano(), leitura = celular.matches || !D.admin;
     el.classList.toggle('leitura', leitura);
     if (!p) {
-      el.innerHTML = `<div class="card pl-vazio">${ico('layers', 34)}<h2>${D.admin ? 'Nenhum layout em andamento' : 'Nada para mudar agora'}</h2>
-        <p class="muted">${D.admin ? (celular.matches ? 'Abra esta tela no computador para criar e arrastar o layout.' : 'O rascunho começa com o que está no estoque hoje, módulo por módulo. Mexer nele não altera o estoque.') : 'Quando o gerente publicar um layout, a lista de mudanças aparece aqui.'}</p>
-        ${D.admin && !celular.matches ? '<button type="button" class="primary" data-a="criar">Criar rascunho do estoque atual</button>' : ''}</div>`;
+      el.innerHTML = `<div class="card pl-vazio">${ico('layers', 34)}<h2>${D.admin ? 'Planejar o espaço da loja' : 'Nada para mudar agora'}</h2>
+        <p class="muted">${D.admin ? (celular.matches ? 'Crie o plano no computador. Depois de publicado, consulte aqui os módulos e marque cada mudança no corredor.' : 'Remaneje módulos entre gôndolas, confira as medidas e imprima a lista de mudanças. O rascunho usa a distribuição atual e preserva o estoque.') : 'Quando o gerente publicar um layout, a lista de mudanças aparece aqui.'}</p>
+        ${D.admin && !celular.matches ? '<button type="button" class="primary" data-a="criar">Criar plano de espaço</button>' : ''}
+        <div class="pl-resumo pl-distribuicao"><strong>Distribuição atual</strong>
+          <p>${new Set(Object.keys(D.estoque || {}).map(k => k.split('|')[0]).filter(Boolean)).size} endereços com estoque · ${Object.keys(D.produtos || {}).length} produtos com estoque</p>
+          <a href="#/mapa">Ver mapa da loja →</a></div></div>`;
       return;
     }
     const quando = p.status === 'publicado' ? `em ${brDataHora(p.publicado_em)}` : p.status === 'aplicado' ? `em ${brDataHora(p.aplicado_em)}` : '';
-    const acoes = !D.admin || celular.matches ? '' : {
-      rascunho: '<button type="button" class="subtle" data-a="descartar">Descartar</button><button type="button" class="primary" data-a="publicar">Publicar</button>',
-      publicado: `<button type="button" class="subtle" data-a="descartar">Descartar</button><button type="button" data-a="reabrir">Voltar a editar</button><button type="button" data-a="imprimir">${ico('printer')} Imprimir folha</button><button type="button" class="primary" data-a="aplicar">Aplicar na loja</button>`,
-      aplicado: `<button type="button" data-a="imprimir">${ico('printer')} Imprimir folha</button><button type="button" data-a="estornar">${ico('undo')} Estornar</button><button type="button" class="primary" data-a="criar">Novo rascunho</button>`,
-    }[p.status];
-    const topo = `<div class="pl-topo"><span class="pl-sit ${p.status}">${SITUACAO[p.status]} ${quando}</span>${editando() ? '<span id="plSalvo" class="pl-salvo" role="status">Salvo</span>' : ''}<span class="pl-grow"></span>${acoes}</div>`;
+    const suspenso = D.plano_suspenso === true;
+    const acoes = acoesDoPlano(p, suspenso);
+    const topo = `<div class="pl-topo"><span class="pl-sit ${p.status}">${SITUACAO[p.status]} ${quando}</span>${editando() ? '<span id="plSalvo" class="pl-salvo" role="status">Salvo</span>' : ''}<span class="pl-grow"></span>${acoes}</div>
+      <section class="pl-resumo" aria-label="Planejamento do espaço"><strong>Plano de espaço · Remanejamento de módulos</strong>
+        <p role="status">${situacaoEstoque(p, suspenso)}</p></section>`;
 
     if (celular.matches && p.status === 'rascunho') {
       el.innerHTML = topo + '<div class="callout">' + ico('info') + '<div>Rascunho em edição no computador. A lista de mudanças aparece aqui depois de publicada.</div></div>' + htmlLeitor();
@@ -557,9 +559,25 @@
     $$('[data-mini]', el).forEach(m => desenhaModulo(m, m.dataset.mini));
   }
 
+  function acoesDoPlano(p, suspenso) {
+    return !D.admin || celular.matches ? '' : {
+      rascunho: '<button type="button" class="subtle" data-a="descartar">Descartar</button><button type="button" class="primary" data-a="publicar">Publicar</button>',
+      publicado: `<button type="button" class="subtle" data-a="descartar">Descartar</button><button type="button" data-a="reabrir">Voltar a editar</button><button type="button" class="${suspenso ? 'primary' : ''}" data-a="imprimir">${ico('printer')} Imprimir plano</button>${suspenso ? '' : '<button type="button" class="primary" data-a="aplicar">Aplicar na loja</button>'}`,
+      aplicado: `<button type="button" class="${suspenso ? 'primary' : ''}" data-a="imprimir">${ico('printer')} Imprimir plano</button>${suspenso ? '' : `<button type="button" data-a="estornar">${ico('undo')} Estornar</button>`}<button type="button" class="primary" data-a="criar">Novo rascunho</button>`,
+    }[p.status];
+  }
+
+  function situacaoEstoque(p, suspenso) {
+    const texto = p.status === 'aplicado' ? 'Plano aplicado ao estoque.' : p.status === 'publicado'
+      ? 'Plano publicado. Publicar e marcar tarefas não altera os saldos nem os endereços do estoque.'
+      : 'Simule a ocupação e remaneje módulos. O rascunho não altera o estoque.';
+    return texto + (suspenso ? ' Aplicação e estorno suspensos.' + (p.status === 'publicado' ? ' Aguarde a liberação antes de mover os produtos.' : '') : '');
+  }
+
   function htmlFolha() {
     const p = plano();
-    return `<div class="pl-folha"><h1>Mudanças de layout</h1><p>Plano ${p.id}, publicado em ${brDataHora(p.publicado_em)} por ${esc(p.publicado_por || '?')}. Executar na ordem. Prateleiras contadas de cima para baixo. Se dois módulos trocam de lugar, deixe um de lado até abrir o espaço.</p>
+    return `<div class="pl-folha"><h1>Plano de espaço · Remanejamento de módulos</h1><p>Plano ${p.id}, publicado em ${brDataHora(p.publicado_em)} por ${esc(p.publicado_por || '?')}. Prateleiras contadas de cima para baixo.</p>
+      <p><strong>${situacaoEstoque(p, D.plano_suspenso === true)}</strong></p>
       <table><thead><tr><th>Nº</th><th>O que fazer</th><th>Produto e quantidade</th><th>Feito</th></tr></thead><tbody>
       ${p.mudancas.map((m, i) => `<tr><td>${i + 1}</td><td>${esc(m.texto)}</td><td>${m.tipo === 'modulo' ? m.produtos.map(x => `${esc(x.nome)} (${int(x.qtd)})`).join('<br>') : esc(m.nome || '')}${m.tipo === 'produto' ? ` (${int(m.qtd)})` : ''}</td><td>${p.feitos[m.chave] ? esc(p.feitos[m.chave].por || 'sim') : ''}</td></tr>`).join('')}
       </tbody></table></div>`;

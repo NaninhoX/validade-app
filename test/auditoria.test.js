@@ -94,7 +94,7 @@ test('payload cego nunca traz a quantidade do sistema', async () => {
   assert.equal(c.lotes.length, 2);
   const txt = JSON.stringify(c);
   assert.ok(!/qtd|quantidade|saldo|valor|preco|137|4242/i.test(txt), txt);
-  for (const l of c.lotes) assert.deepEqual(Object.keys(l).sort(), ['ean', 'id', 'lote', 'marca', 'nome', 'validade']);
+  for (const l of c.lotes) assert.deepEqual(Object.keys(l).sort(), ['ean', 'id', 'lote', 'marca', 'nome', 'validade', 'versao']);
   // o plano da semana também não carrega quantidades de lotes pendentes
   const geral = JSON.stringify(await AUD.auditoria(db, { operador: item.auditor }));
   assert.ok(!/137|4242/.test(geral));

@@ -94,6 +94,15 @@
 .pl-vazio { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; max-width: 520px; }
 .pl-vazio > svg { color: var(--accent); }
 .pl-folha { display: none; }
+.pl-resumo { margin: 0 0 16px; padding: 12px 16px; border-left: 3px solid var(--accent); background: var(--accent-soft); overflow-wrap: anywhere; }
+.pl-resumo p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; }
+.pl-topo button { min-height: 44px; }
+@media (max-width: 700px) {
+  .pl-sel { flex-wrap: wrap; }
+  .pl-sel select { min-width: 0; max-width: 100%; }
+  .pl-pager { flex-wrap: wrap; }
+  .pl-passo label { min-height: 44px; }
+}
 
 @media (max-width: 1199px) {
   .pl-area.editavel { grid-template-columns: minmax(0, 1fr); }
@@ -107,6 +116,12 @@
   .pl-folha p { margin-bottom: 10px; }
   .pl-folha table { width: 100%; border-collapse: collapse; }
   .pl-folha th, .pl-folha td { border: 1px solid #888; padding: 5px 6px; text-align: left; vertical-align: top; position: static; background: none; color: #000; }
+  .pl-folha thead { display: table-header-group; }
+  .pl-folha th, .pl-folha td { white-space: normal; overflow-wrap: anywhere; }
+  .pl-folha th:first-child { width: 3em; }
   .pl-folha th:last-child { width: 70px; }
   .pl-folha tr { break-inside: avoid; }
 }
+
+.pl-distribuicao { margin-top:20px; border-top:1px solid var(--line, #8886); padding-top:16px; }
+.pl-distribuicao a { display:inline-flex; align-items:center; min-height:44px; color:inherit; font-weight:600; text-decoration:underline; text-underline-offset:4px; }

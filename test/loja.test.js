@@ -26,6 +26,9 @@ test('duas instâncias recusam sessão alheia, fila de outra origem e troca de b
   const post=(loja,path)=>fetch(url+path,{method:'POST',headers:{Cookie:ca,'X-Requested-With':'validade','X-StockFlow-Loja':loja},body:'{}'});
   assert.equal((await fetch(url+'export.xlsx',{headers:{Cookie:cb}})).status,401);
   assert.equal((await fetch(url+'eu',{headers:{Cookie:ca}}).then(r=>r.json())).loja,'loja-a');
+  assert.equal((await fetch(url+'planograma',{headers:{Cookie:ca}}).then(r=>r.json())).plano_suspenso,true);
+  for (const acao of ['aplicar','estornar']) assert.equal((await post('loja-a','planograma/1/'+acao)).status,503);
+  assert.equal((await post('loja-a','planograma/1/publicar')).status,403);
   assert.equal((await post('loja-a','missoes')).status,403);
   assert.equal((await post('loja-a','desfazer')).status,403);
   assert.equal((await fetch(url+'export.xlsx',{headers:{Cookie:ca}})).status,403);

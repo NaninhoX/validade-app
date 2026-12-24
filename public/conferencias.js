@@ -103,7 +103,7 @@ const Conferencias = (() => {
           const sid = mapaIds()[o.conf];
           if (!sid) {
             const l = recusadas();
-            l.push({ o, motivo: 'Criação da conferência ainda não confirmada. Revise antes de reenviar.', em: Date.now() });
+            l.push({ o, motivo: 'Criação da conferência ainda não confirmada. Revise antes de reenviar.', em: agoraLoja() });
             localStorage.setItem('confRecusadas', JSON.stringify(l));
             confirmaEnvio(o); continue;
           }
@@ -129,7 +129,7 @@ const Conferencias = (() => {
           } else if (e.status === 409 && e.dados && e.dados.pergunta && o.metodo === 'POST') {   // Validade: o lote não bate com o do app, espera a decisão
             const l = pendCad(); l.push({ ...o, decisao: e.dados }); salvaPendCad(l);
           } else {
-            const l = recusadas(); l.push({ o, motivo: e.message, em: Date.now() }); salvaRecusadas(l);
+            const l = recusadas(); l.push({ o, motivo: e.message, em: agoraLoja() }); salvaRecusadas(l);
             toast(e.message, 'bad', 6000);
             if (ativo && ativo.id === o.conf) ativo.sujo = true;           // só leitura recusada suja a lista (ir para a espera não é recusa)
           }
@@ -197,7 +197,9 @@ const Conferencias = (() => {
     }
     await drena();
   }
-  const tentaRecusadas = () => { const a = ativo; if (!a) return; const resto = []; for (const x of recusadas()) { if (String(x.o.conf) === String(a.id)) empilha(x.o); else resto.push(x); } salvaRecusadas(resto); drena(); };
+  // O estoque mudou depois da leitura: reenviar a mesma leitura seria recusado sempre.
+  const venceu = x => /(saldo|lote|layout da loja) mudou|layout da loja moveu/i.test(x.motivo || '');
+  const tentaRecusadas = () => { const a = ativo; if (!a) return; const resto = []; for (const x of recusadas()) { if (String(x.o.conf) === String(a.id) && !venceu(x)) empilha(x.o); else resto.push(x); } salvaRecusadas(resto); drena(); };
   const descartaRecusadas = () => { const a = ativo; if (!a) return; salvaRecusadas(recusadas().filter(x => String(x.o.conf) !== String(a.id))); a.sujo = true; desenha(); recarrega(); };
   function alertas() {
     const el = $('#cfAlertas');
@@ -205,7 +207,7 @@ const Conferencias = (() => {
     const pc = pendSemCad(ativo.id), pd = pendDecide(ativo.id), rc = recusadas().filter(x => String(x.o.conf) === String(ativo.id)), eans = new Set(pc.map(o => o.body.ean)).size;
     el.innerHTML = (pc.length ? `<div class="callout warn" style="margin-bottom:12px">${ico('alert')}<div><b>${pl(eans, 'produto sem cadastro', 'produtos sem cadastro')}</b> (${pl(pc.length, 'leitura', 'leituras')}). Enquanto não forem cadastrados, ${ativo.c.tipo === 'VALIDADE' ? 'nada disso entra no estoque' : 'a leitura não é registrada'}.<div style="margin-top:8px"><button class="sm primary" id="cfCad">Cadastrar agora</button></div></div></div>` : '')
       + (pd.length ? `<div class="callout warn" style="margin-bottom:12px">${ico('alert')}<div><b>${pl(pd.length, 'leitura espera', 'leituras esperam')} a sua decisão</b>: o lote não bate com o que o app tem neste endereço. Nada foi alterado no estoque ainda.<div style="margin-top:8px"><button class="sm primary" id="cfDecide">Decidir agora</button></div></div></div>` : '')
-      + (rc.length ? `<div class="callout warn" style="margin-bottom:12px">${ico('alert')}<div><b>${pl(rc.length, 'leitura recusada', 'leituras recusadas')}</b>: ${esc([...new Set(rc.map(x => x.motivo))].join(' · '))}.<div style="margin-top:8px"><button class="sm" id="cfRetry">Tentar de novo</button> <button class="sm subtle" id="cfDescarta">Descartar</button></div></div></div>` : '');
+      + (rc.length ? `<div class="callout warn" style="margin-bottom:12px">${ico('alert')}<div><b>${pl(rc.length, 'leitura recusada', 'leituras recusadas')}</b>: ${esc([...new Set(rc.map(x => x.motivo))].join(' · '))}.${rc.some(venceu) ? ' Conte de novo o produto. Se ele já está na lista abaixo, corrija a quantidade na linha; se não está, leia outra vez. Depois descarte este aviso.' : ''}<div style="margin-top:8px">${rc.every(venceu) ? '' : '<button class="sm" id="cfRetry">Tentar de novo</button> '}<button class="sm subtle" id="cfDescarta">Descartar</button></div></div></div>` : '');
   }
 
   // ---------- tela de bipagem ----------
@@ -369,7 +371,7 @@ const Conferencias = (() => {
   function contador() {
     if (!ativo || !$('#cfCont')) return;
     const itens = ativo.rows.reduce((s, r) => s + r.qtd, 0), eans = new Set(ativo.rows.map(r => r.ean)).size;
-    const min = ativo.c.aberta ? Math.max(0, Math.round((Date.now() - Date.parse(ativo.c.aberta_em)) / 60000)) : ativo.c.minutos;
+    const min = ativo.c.aberta ? Math.max(0, Math.round((agoraLoja() - Date.parse(ativo.c.aberta_em)) / 60000)) : ativo.c.minutos;
     $('#cfCont').innerHTML = `<b>${int(itens)}</b> ${itens === 1 ? 'item' : 'itens'} · <b>${eans}</b> ${eans === 1 ? 'EAN' : 'EANs'} · <b>${min}</b> min`;
     const eq = $('#cfEquipe');
     if (eq) { const ps = equipe(); eq.innerHTML = ps.length > 1 ? 'Equipe: ' + ps.map(p => '<b>' + esc(nomeCurto(p.nome)) + '</b> ' + int(p.itens)).join(' · ') : ''; }
@@ -459,7 +461,7 @@ const Conferencias = (() => {
     a.ultimo = { ...k, total: linha.qtd };
     (a.histo = a.histo || []).push({ k, n });
     mostraProduto(k.ean, linha.nome, linha.qtd);
-    empilha({ conf: a.id, metodo: 'POST', url: `/api/conferencias/${a.id}/itens`, body: { client_id, ean: k.ean, qtd: n, lote: k.lote, validade: k.validade, endereco: k.endereco || '', operador: op(), ts: new Date().toISOString() } });
+    empilha({ conf: a.id, metodo: 'POST', url: `/api/conferencias/${a.id}/itens`, body: { client_id, ean: k.ean, qtd: n, lote: k.lote, validade: k.validade, endereco: k.endereco || '', operador: op(), ts: agoraLojaISO() } });
     desenha();
     drena().then(() => { if (ativo && ativo.id === a.id && ativo.ultimo && ativo.ultimo.ean === k.ean) { const r = ativo.rows.find(x => chaveLinha(x) === chaveLinha(k)); mostraProduto(k.ean, (r && r.nome) || ativo.nomes[k.ean], r && r.qtd); } });
   }
@@ -548,7 +550,7 @@ const Conferencias = (() => {
         }
       } else toast('Sem conexão: não deu para conferir o que ficou de fora do módulo. Isso só aparece com internet.', '', 6000);
     }
-    const ts = new Date().toISOString();
+    const ts = agoraLojaISO();
     empilha({ conf: a.id, metodo: 'POST', url: `/api/conferencias/${a.id}/fechar`, body: { operador: op(), ts } });
     a.c.fechada_em = ts; a.c.aberta = false; salvaCache();
     await drena();
@@ -723,7 +725,7 @@ const Conferencias = (() => {
     $('#cfComecar').addEventListener('click', async () => {
       if (!tipoNovo) return;
       $('#cfComecar').disabled = true;
-      const client_id = uuid(), nota = $('#cfNota').value.trim(), ts = new Date().toISOString();
+      const client_id = uuid(), nota = $('#cfNota').value.trim(), ts = agoraLojaISO();
       try {
         const c = await api('/api/conferencias', { method: 'POST', body: { tipo: tipoNovo, nota, client_id, operador: op(), ts }, tentativas: 0 });
         location.hash = '#/conferencia/' + c.id;

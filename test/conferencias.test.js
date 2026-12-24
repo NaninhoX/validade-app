@@ -196,7 +196,7 @@ test('listagem com filtros de tipo, operador e data', async () => {
 test('RONDA: resumo criado ao encerrar o turno é idempotente e aceita contagem que chega atrasada', async () => {
   const db = await novoDb();
   const inicio = Date.now() - 600000;
-  const lote = async (ean, end, qtd, lot = 'L1') => (await S.leitura(db, { tipo: 'RECEBIMENTO', ean, lote: lot, validade: mais(100), endereco: end, qtd, operador: 'ANA' })).lote;
+  const lote = async (ean, end, qtd, lot = 'L1') => (await S.leitura(db, { tipo: 'RECEBIMENTO', ean, lote: lot, validade: mais(100), endereco: end, qtd, operador: 'ANA', ts: new Date(inicio - 7200000).toISOString() })).lote;   // chegou antes de ser contado
   const l1 = await lote(EAN, '3-A-1', 5), l2 = await lote(EAN2, '3-A-2', 4);
   // contagem de outro operador e contagem fora da janela não entram
   await S.leitura(db, { tipo: 'CONTAGEM', lote_id: l2.id, qtd: 4, motivo: 'Ronda: confere', operador: 'BIA' });

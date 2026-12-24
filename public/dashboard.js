@@ -5,7 +5,7 @@ const ROTAS = {
   retiradas: { titulo: 'Retiradas', sub: () => 'Vencidos e itens que vencem hoje' },
   geral: { titulo: 'Visão geral', sub: () => `Hoje, ${new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}` },
   mapa: { titulo: 'Mapa da loja', sub: () => 'Calor por gôndola, lado e prateleira' },
-  planograma: { titulo: 'Layout da loja', sub: () => 'Módulos e prateleiras que se reorganizam' },
+  planograma: { titulo: 'Layout da loja', sub: () => 'Planejar espaço e remanejar módulos' },
   coletor: { titulo: 'Coletor', sub: () => 'Receber, conferir, dar baixa e buscar' },
   estoque: { titulo: 'Estoque', sub: () => 'Todos os lotes em loja' },
   mov: { titulo: 'Movimentações', sub: () => 'Tudo que o coletor e o painel registraram' },
@@ -589,7 +589,7 @@ PAGINAS.config = async () => {
       ${users ? users.map(u => `<div class="row" style="grid-template-columns:auto 1fr auto;${u.ativo ? '' : 'opacity:.5'}"><div class="avatar" style="width:36px;height:36px">${esc(u.nome.slice(0, 1))}</div><div><div class="pname">${esc(u.nome)}</div><div class="xs muted">${u.papel === 'admin' ? 'Administrador' : 'Operador'} · ${u.bloqueado_ate && u.bloqueado_ate > new Date().toISOString() ? '<span style="color:var(--bad)">bloqueado por tentativas erradas (crie um PIN novo para liberar)</span>' : u.tem_pin ? 'PIN definido' + (u.falhas ? ` · <span style="color:var(--warn)">${u.falhas} tentativa${u.falhas > 1 ? 's' : ''} errada${u.falhas > 1 ? 's' : ''}</span>` : '') : '<span style="color:var(--warn)">sem PIN (não consegue entrar)</span>'}${u.ativo ? '' : ' · inativo'}</div></div>
         <div class="nowrap"><button class="sm" data-pin="${esc(u.nome)}">${ico('lock')} PIN</button> <button class="sm subtle" data-ativo="${esc(u.nome)}" data-v="${u.ativo ? 0 : 1}">${u.ativo ? 'Desativar' : 'Ativar'}</button></div></div>`).join('') : '<p class="muted">Não foi possível listar.</p>'}</div>` : ''}
     ${S.admin && lsGet('eu', {}).nome_loja !== undefined ? `<div class="card reveal" style="--i:2"><div class="head"><div><h2>Nome da loja</h2><div class="sub">Aparece no menu, na TV e nos relatórios</div></div></div><form id="fLoja" style="display:flex;gap:10px"><input id="cfgLoja" maxlength="60" aria-label="Nome da loja" value="${esc(lsGet('eu', null)?.nome_loja || '')}" placeholder="Ex.: Pet Shop Centro" style="flex:1;min-width:0"><button class="primary">Salvar</button></form></div>` : ''}
-    ${S.admin ? `<div class="card reveal" style="--i:2" id="cartaoCel"><div class="head"><div><h2>Conectar celular</h2><div class="sub">Abra o app StockFlow no celular e leia este código</div></div></div><div id="celCorpo" class="small muted">Verificando o endereço da loja…</div></div>` : ''}
+    ${S.admin ? `<div class="card reveal" style="--i:2" id="cartaoCel"><div class="head"><div><h2>Conectar outro aparelho</h2><div class="sub">Ligue mais um computador ou celular a esta loja</div></div></div><div id="celCorpo" class="small muted">Verificando o endereço da loja…</div></div>` : ''}
     ${cartaoResp}
   </div>`;
 };
@@ -598,9 +598,10 @@ async function mostraConectar() {
   let p;
   try { p = await api('/api/ping'); } catch { c.textContent = 'Sem conexão com o servidor agora.'; return; }
   if (p.api !== 1) { c.textContent = 'O servidor desta loja está numa versão anterior e ainda não aceita o app do celular.'; return; }
-  if (!p.endereco) { c.textContent = 'Esta loja só existe neste computador. Para os celulares entrarem, ela precisa de um servidor com endereço próprio (https).'; return; }
-  c.innerHTML = '<div id="celQr" style="background:#fff;padding:12px;border-radius:12px;width:max-content;max-width:100%" role="img" aria-label="Código para conectar o celular"></div><p style="margin:12px 0 0">Ou digite no celular: <b></b></p>';
-  $('b', c).textContent = p.endereco;
+  if (!p.endereco) { c.textContent = 'Esta loja só existe neste computador. Outro computador ou celular só entra quando ela tiver um servidor com endereço próprio (https).'; return; }
+  c.innerHTML = '<div id="celQr" style="background:#fff;padding:12px;border-radius:12px;width:max-content;max-width:100%" role="img" aria-label="Código para conectar o celular"></div><p style="margin:12px 0 0"><b>Celular:</b> abra o app StockFlow e leia o código acima.</p><p style="margin:6px 0 0"><b>Computador:</b> instale o StockFlow, responda que a loja já usa e cole o endereço abaixo.</p><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px"><code id="celEnd" style="overflow-wrap:anywhere;user-select:all;font-size:14px;color:var(--ink)"></code><button class="sm" id="celCopia">Copiar endereço</button></div>';
+  $('#celEnd').textContent = p.endereco;
+  $('#celCopia').addEventListener('click', async () => (await copiaTexto(p.endereco)) ? toast('Endereço copiado', 'ok') : toast('Não deu para copiar. Selecione o endereço e use Ctrl+C.', 'bad'));
   try { await Scanner.carregaZxing(); $('#celQr').appendChild(new ZXing.BrowserQRCodeSvgWriter().write(p.endereco, 200, 200)); } catch { $('#celQr').remove(); }
 }
 PAGINAS.config.ligar = () => {
@@ -750,7 +751,7 @@ PAGINAS.config.ligar = () => {
     let eu;
     try { eu = await api('/api/eu'); }
     catch (e) {
-      if (!e.rede || !lsGet('eu', null)) throw e;
+      if (!e.rede || !lsGet('eu', null) || lsGet('eu', null)?.encerrada) throw e;
       eu = lsGet('eu'); S.offlineInicio = true;                     // sem rede: abre com a identificação guardada; o coletor e as conferências funcionam
       toast('Sem conexão: modo offline. O que você registrar sobe quando a internet voltar.', '', 6000);
     }
@@ -766,11 +767,30 @@ PAGINAS.config.ligar = () => {
     S.login = eu.login; S.usuario = eu.usuario; S.admin = !eu.login || eu.usuario?.papel === 'admin';
     S.op = eu.usuario ? eu.usuario.nome : (lsGet('operador', eu.operadores[0] || 'LOCAL'));
     S.ops = eu.operadores; S.identificado = true;
-  } catch (e) { toast(e.rede ? 'Sem conexão com o servidor. Verifique a internet e recarregue.' : 'Não consegui falar com o servidor: ' + e.message, 'bad', 8000); return; }
+  } catch (e) {
+    // no programa e no celular a tela do PIN está sempre no aparelho: ela mostra a loja, a falta de conexão e a troca de loja
+    if (e.rede && (window.SFApp || document.documentElement.dataset.onde)) return irPara('/login');
+    toast(e.rede ? 'Sem conexão com o servidor. Verifique a internet e recarregue.' : 'Não consegui falar com o servidor: ' + e.message, 'bad', 8000); return;
+  }
   $('#meNome').textContent = S.op; $('#avatar').textContent = S.op.slice(0, 1);
   $('#mePapel').textContent = S.login ? (S.admin ? 'Administrador' : 'Operador') : 'Modo local';
   if (S.login) {
-    const sair = async () => { if (window.SFApp) SFApp.saiu(); else await api('/api/logout', { method: 'POST', body: {}, semRedirect: true }); irPara('/login'); };
+    const limparSessao = () => {
+      // Mantém só o vínculo da fila para impedir troca acidental de loja.
+      lsSet('eu', { loja: S.loja, encerrada: true });
+      if (window.SFApp) SFApp.saiu();
+    };
+    const sair = async () => {
+      try { await api('/api/logout', { method: 'POST', body: {}, limite: 5000, semRedirect: true }); }
+      catch {
+        if (!window.SFApp) return toast('Não foi possível encerrar a sessão. Verifique a conexão e tente de novo.', 'bad', 8000);
+        limparSessao();
+        window.alert('Você saiu deste aparelho. Sem confirmação do servidor, a sessão remota ainda pode estar ativa.');
+        return irPara('/login');
+      }
+      limparSessao();
+      irPara('/login');
+    };
     const s = $('#sair'); s.hidden = false; s.innerHTML = ico('logout'); s.addEventListener('click', sair);
     const ms = $('#maisSair'); ms.hidden = false; ms.addEventListener('click', sair);
   }

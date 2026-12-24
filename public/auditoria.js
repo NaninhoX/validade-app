@@ -52,13 +52,25 @@ const Auditoria = (() => {
     } catch (e) { toast(e.status ? e.message : 'Sem conexão para abrir a auditoria', 'bad', 4000); }
   }
 
+  // Alguém mexeu durante a contagem: atualiza a lista, guarda o que continua valendo e pede de novo só o que mudou.
+  async function reconta(mudaram) {
+    const r = await api('/api/auditoria/endereco/' + encodeURIComponent(cont.endereco) + '?operador=' + encodeURIComponent(nome()));
+    if (r.ja_feito) { const e = r.endereco; cont = null; return resultado(r.resultado, e); }
+    const antes = new Map(cont.lotes.map(l => [l.id, l.versao]));
+    cont.mudou = new Set([...mudaram, ...r.lotes.filter(l => antes.get(l.id) !== l.versao).map(l => l.id)]);
+    for (const id of cont.mudou) delete digitado[id];
+    cont.lotes = r.lotes;
+    cont.extras = cont.extras.filter(x => !r.lotes.some(l => l.ean === x.ean && l.lote === x.lote.toUpperCase() && l.validade === x.validade));
+    conta(); restauraDigitado();
+  }
+
   function conta() {
     const c = cont;
     raiz.innerHTML = `<button class="sm" id="audVolta" style="margin-bottom:12px">${ico('chevron')} Voltar à lista</button>
       <div class="rd-start"><h2>${esc(c.endereco)}</h2><div class="small muted">${esc(descEndereco(c.endereco))}</div>
       <p class="muted" style="margin-top:8px">Conte o que está na prateleira e digite. Se não achar o lote, digite 0. O saldo do sistema fica escondido de propósito.</p></div>
       <div style="margin-top:14px">${c.lotes.map(l => `<div class="citem" style="grid-template-columns:minmax(0,1fr) 96px"><div><div class="pname">${esc(l.nome)}</div>
-        <div class="muted small">lote ${esc(l.lote)} · vence ${esc(brData(l.validade))}</div></div>
+        <div class="muted small">lote ${esc(l.lote)} · vence ${esc(brData(l.validade))}</div>${c.mudou?.has(l.id) ? '<div class="small" style="color:var(--warn)">Mudou agora: conte de novo</div>' : ''}</div>
         <div style="width:96px"><label class="xs muted" for="aq${l.id}">Encontrei</label><input id="aq${l.id}" data-aud-q="${l.id}" inputmode="numeric" autocomplete="off" style="width:100%;min-height:48px;text-align:center;font-size:20px" placeholder="qtd"></div></div>`).join('')
         || '<p class="muted">O sistema não tem lotes neste endereço. Se encontrar algo, inclua abaixo.</p>'}</div>
       <div id="audExtras">${c.extras.map((x, k) => `<div class="citem"><div><div class="pname">${esc(x.nome || 'EAN ' + x.ean)}</div><div class="muted small">fora da lista · lote ${esc(x.lote)} · vence ${esc(brData(x.validade))} · ${x.qtd} un.</div></div>
@@ -97,7 +109,7 @@ const Auditoria = (() => {
     for (const l of cont.lotes) {
       const v = String(digitado[l.id] ?? '').trim();
       if (!/^\d+$/.test(v)) return toast(`Falta digitar a quantidade de ${l.nome} (lote ${l.lote}). Se não achou, digite 0.`, 'bad', 5000), $(`#aq${l.id}`).focus();
-      itens.push({ lote_id: l.id, qtd: +v });
+      itens.push({ lote_id: l.id, qtd: +v, versao: l.versao });
     }
     if (!confirm('Concluir a auditoria? As quantidades contadas passam a ser o estoque deste endereço.')) return;
     const b = $('#audFim'); b.disabled = true;
@@ -108,7 +120,9 @@ const Auditoria = (() => {
       } });
       cont = null;
       resultado(r.resultado, r.endereco);
-    } catch (e) { toast(e.status ? e.message : 'Sem conexão. Nada foi gravado; tente de novo.', 'bad', 5000); b.disabled = false; }
+    } catch (e) {
+      if (e.dados?.mudaram) { toast(e.message, 'bad', 6000); return reconta(e.dados.mudaram).catch(() => { b.disabled = false; }); }
+      toast(e.status ? e.message : 'Sem conexão. Nada foi gravado; tente de novo.', 'bad', 5000); b.disabled = false; }
   }
 
   // ---------- resultado ----------

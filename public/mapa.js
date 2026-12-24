@@ -1497,7 +1497,7 @@ const Mapa = (() => {
             ${[...new Set([...L.gondolas, ...M.data.gondolas].map(g => g.id))].sort((a,b) => a-b).map(id =>
               `<option value="${esc(String(id))}">${cfgG(id).nome ? esc(id + ' · ' + rotuloG(id)) : esc(rotuloG(id))}</option>`).join('')}
           </select>` : ''}
-          ${M.ctx.admin && !emEdicao() ? `<details class="map-edit"><summary>Editar</summary><div><button id="editar">${ico('edit')} Editar planta</button><button id="editarG">${ico('edit')} Editar gôndolas</button></div></details>` : ''}
+          ${M.ctx.admin && !emEdicao() ? `<details class="map-edit"><summary>Editar</summary><div><button id="editar" aria-label="Editar planta">${ico('edit')} Editar planta</button><button id="editarG" aria-label="Editar gôndolas">${ico('edit')} Editar gôndolas</button></div></details>` : ''}
         </div>
         <div class="map-key">
           ${legenda()}

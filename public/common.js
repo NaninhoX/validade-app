@@ -30,11 +30,34 @@ function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch
 
 const nomeLoja = () => lsGet('eu', null)?.nome_loja || 'Minha loja';
 
+// lançamentos guardados neste aparelho que ainda não chegaram ao servidor (mesmas chaves de mobile/src/sfapp.js)
+const registrosPendentes = () => ['fila', 'confFila', 'confRondas', 'confPendCad', 'rejeitados', 'confRecusadas'].reduce((n, k) => n + (lsGet(k, [])?.length || 0), 0);
+
+// copia para a área de transferência; o programa de computador nega a permissão do navegador, e aí vale a cópia por seleção
+async function copiaTexto(texto) {
+  try { await navigator.clipboard.writeText(texto); return true; } catch { /* tenta por seleção */ }
+  const t = document.createElement('textarea');
+  t.value = texto; t.readOnly = true; t.style.cssText = 'position:fixed;opacity:0';
+  document.body.appendChild(t); t.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { t.remove(); }
+}
+
 // troca de página: no app instalado cada página é um arquivo, no navegador é um endereço do servidor
 const irPara = p => { location.href = window.SFApp ? SFApp.pagina(p) : p; };
 
 // o último pedido alcançou o servidor? O selo do topo não diz "Online" enquanto a resposta for não.
 const Rede = { falhou: false, marca(v) { if (this.falhou === v) return; this.falhou = v; if (typeof Fila !== 'undefined') Fila.atualiza(); } };
+
+// Hora da loja: a do servidor. O aparelho pode estar com o relógio errado, e a ordem entre contagem, venda e recebimento sai desses horários.
+// A diferença é medida a cada resposta e guardada, para valer também sem rede. Até 10 segundos é ruído da conexão.
+const agoraLoja = () => Date.now() + lsGet('relogio', 0);
+const agoraLojaISO = () => new Date(agoraLoja()).toISOString();
+function acertaRelogio({ data, ida, volta }) {
+  const servidor = Date.parse(data || '');
+  if (!servidor || volta < ida || volta - ida > 10000) return;          // demorou demais: não dá para saber de quando é a hora
+  const dif = servidor + 500 - (ida + volta) / 2;                       // o cabeçalho vem sem os milissegundos
+  lsSet('relogio', Math.abs(dif) > 10000 ? Math.round(dif) : 0);
+}
 
 async function api(path, opts = {}) {
   const bin = opts.body instanceof ArrayBuffer;
@@ -48,13 +71,15 @@ async function api(path, opts = {}) {
   const semRede = () => { Rede.marca(true); return Object.assign(new Error('Não consegui falar com o servidor. Confira o Wi-Fi ou o sinal e tente de novo.'), { rede: true }); };
   // Só quem pede tem tempo limite (a fila do coletor): uma importação grande pode demorar de verdade.
   const corte = opts.limite ? new AbortController() : null, relogio = corte && setTimeout(() => corte.abort(), opts.limite);
-  let r;
+  let r, ida, hora;
   for (let i = 0; ; i++) {
     try {
+      ida = Date.now();
       r = await fetch(path, {
         method: opts.method || 'GET', headers, credentials: 'same-origin', signal: corte?.signal,
         body: opts.body === undefined ? undefined : (bin ? opts.body : JSON.stringify(opts.body)),
       });
+      hora = { data: r.headers?.get?.('Date'), ida, volta: Date.now() };
       break;
     } catch {
       if (i >= tentativas || corte?.signal.aborted) { clearTimeout(relogio); throw semRede(); }
@@ -71,6 +96,7 @@ async function api(path, opts = {}) {
     irPara('/login?volta=' + encodeURIComponent(location.pathname + location.hash));
     return new Promise(() => {});
   }
+  if (legivel && !data?.rede) acertaRelogio(hora);       // rede: resposta do programa do computador, com a hora dele e não a do servidor
   if (!r.ok) { const e = new Error((data && data.erro) || `erro ${r.status}`); e.status = r.status; e.dados = data; if (data?.rede) { e.rede = true; Rede.marca(true); } throw e; }   // rede: o programa do computador avisa que não alcançou o servidor da loja
   Rede.marca(false);
   return data;

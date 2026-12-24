@@ -1,4 +1,17 @@
-  if (window.SFApp) { const p = document.createElement('p'); p.className = 'small'; p.style.cssText = 'text-align:center;margin-top:8px'; p.innerHTML = '<a href="/conectar.html">Trocar de loja</a>'; $('.box').appendChild(p); }
+  // a loja aparece antes do PIN: o último nome conhecido na hora, o do servidor logo depois
+  const mostraLoja = nome => { $('#loja').textContent = nome || 'StockFlow'; };
+  mostraLoja(lsGet('lojaNome', ''));
+  if (window.SFApp) $('#trocarLoja').hidden = false;
+  (async () => {
+    const onde = $('#onde');
+    try {
+      const p = await api('/api/ping', { tentativas: 0, semRedirect: true });
+      const nome = String(p.nome_loja || p.loja || '').slice(0, 60);   // servidor antigo só informa o código
+      lsSet('lojaNome', nome); mostraLoja(nome);
+      const servidor = window.SFApp ? SFApp.servidor() : document.documentElement.dataset.onde;   // no navegador o endereço já está na barra
+      if (servidor) { onde.textContent = servidor === 'local' ? 'Loja guardada neste computador' : servidor.replace(/^https:\/\//, ''); onde.hidden = false; }
+    } catch { onde.textContent = 'Sem conexão com a loja agora.'; onde.hidden = false; }
+  })();
   $('#nome').value = lsGet('ultimoNome', '');
   (lsGet('ultimoNome', '') ? $('#pin') : $('#nome')).focus();
   $('#pin').addEventListener('input', () => { const v = $('#pin').value, s = v.replace(new RegExp(String.fromCharCode(92) + 'D', 'g'), ''); if (v !== s) $('#pin').value = s; });   // só números, mesmo se vier colado com espaço

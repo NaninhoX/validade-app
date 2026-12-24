@@ -22,8 +22,8 @@ const EstGrp = (() => {
     <span class="eg-le">${addr(l.endereco, l.endereco_ok)}</span>
     <span class="num eg-lo">${l.desconto ? `<b>${l.desconto}%</b>${l.preco_desc !== null ? ` <span class="xs muted">${brl(l.preco_desc)}</span>` : ''}` : '<span class="faint">—</span>'}</span>
     <span class="eg-lac">${l.dias <= 0
-    ? `<button class="sm danger" data-act="baixa" data-id="${l.id}">${ico('minus')} Retirar</button>`
-    : `<button class="sm" data-act="baixa" data-id="${l.id}">${ico('minus')} Dar baixa</button>`}<button class="icon subtle sm" data-act="ajuste" data-id="${l.id}" title="Ajustar quantidade" aria-label="Ajustar quantidade">${ico('edit')}</button><button class="icon subtle sm" data-act="mover" data-id="${l.id}" title="Mover de endereço" aria-label="Mover de endereço">${ico('move')}</button></span></div>`;
+    ? `<button class="sm danger" aria-label="Retirar lote ${esc(l.lote || l.id)}" data-act="baixa" data-id="${l.id}">${ico('minus')} Retirar</button>`
+    : `<button class="sm" aria-label="Dar baixa no lote ${esc(l.lote || l.id)}" data-act="baixa" data-id="${l.id}">${ico('minus')} Dar baixa</button>`}<button class="icon subtle sm" data-act="ajuste" data-id="${l.id}" title="Ajustar quantidade" aria-label="Ajustar quantidade">${ico('edit')}</button><button class="icon subtle sm" data-act="mover" data-id="${l.id}" title="Mover de endereço" aria-label="Mover de endereço">${ico('move')}</button></span></div>`;
 
   const linhaG = g => `<details class="eg-g" data-ean="${esc(g.ean)}"${G.abertos.has(g.ean) ? ' open' : ''}>
     <summary class="eg-r">
