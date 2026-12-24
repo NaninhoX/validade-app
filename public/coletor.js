@@ -131,6 +131,7 @@ const Coletor = (() => {
   let modo = 'entrada', tipoEntrada = 'RECEBIMENTO', produtoAtual = null;
   let rondaLayout = '', baixaLayout = '';          // versão do layout da lista que a pessoa está vendo (servidor antigo não manda)
   let rondaItens = [], rondaFeitos = new Set(), bipados = new Set(), rondaEnd = '', rondaTs = 0, rondaChave = '';
+  let tempoN = null, tempoTela = null;                 // quantos endereços cabem no tempo que a pessoa disse ter
   let turno = lsGet('turno', null), emTurno = -1;      // ronda do dia (guardada no aparelho até o fim do dia)
   let VALMIN = 0, MINHAS = [];       // validade mínima no recebimento; setores (gôndola-lado) sob responsabilidade de quem está logado
   let CFG = null, ultimo = null, ultimoLote = null, ultimoTally = null, undoTimer, ac;
@@ -158,6 +159,17 @@ const Coletor = (() => {
     let todos = lsGet('passos', []);
     for (const l of lotes) { const k = chaveLote(l), ids = passosDe(l); todos = [...todos.filter(p => p[0] !== k), [k, [...ids, id].slice(-20)]]; }
     lsSet('passos', todos.slice(-300));
+  }
+
+  // "Completei outra caixa": repetir depois de uma falha usa o mesmo código, e o servidor não move duas vezes.
+  // Mudou o que a tela mostra dos lotes, é outro pedido.
+  function idMistura(origem, destino, qtd) {
+    const chave = [nome(), ...[origem, destino].flatMap(l => [l.id, l.qtd, l.atualizado_em]), qtd].join('|');
+    const antes = lsGet('mistura', null);
+    if (antes?.chave === chave) return antes.id;
+    const id = uuid();
+    lsSet('mistura', { chave, id });
+    return id;
   }
 
   // ---------- som / vibração ----------
@@ -261,6 +273,7 @@ const Coletor = (() => {
     <div class="f-wrap fx"><label class="f" for="qtd"><span class="step">5</span>Quantidade</label><input id="qtd" inputmode="numeric" autocomplete="off"></div>
     <div id="avisos"></div>
     <button id="salvar" class="primary big">Salvar</button>
+    <div id="perguntaDia"></div>
   </section>
 
   <section id="m-ronda" hidden>
@@ -468,6 +481,10 @@ const Coletor = (() => {
       body.preco = pv;
     }
     $('#salvar').disabled = true;
+    if (tipoEntrada === 'RECEBIMENTO' && validade && typeof ValidadeEsperada !== 'undefined'
+        && !await ValidadeEsperada.pergunta({ ean, nome: produtoAtual?.produto?.nome || body.nome, validade })) {
+      $('#salvar').disabled = false; return $('#val').focus();
+    }
     try {
       const nomeProd = produtoAtual?.produto?.nome || body.nome || ean, recebe = tipoEntrada === 'RECEBIMENTO';
       busca++;
@@ -515,14 +532,14 @@ const Coletor = (() => {
   }
 
   async function gerarTurno() {
-    const n = +lsGet('rondaN', 10);
+    const n = tempoN ?? +lsGet('rondaN', 10);
     const b = $('#rGerar'); if (b) b.disabled = true;
     try {
       const minhas = MINHAS.length && lsGet('rondaMinhas', true);
-      const r = await api('/api/ronda?n=' + n + (minhas ? '&setores=' + MINHAS.join(',') : ''));
+      const r = await Diario.iniciar({ n, setores: minhas ? MINHAS : [] });
       if (!r.enderecos.length) { toast('Nada para conferir hoje — todos os endereços já foram vistos', 'ok', 4000); return; }
       turno = { dia: hojeLocal(), n: r.enderecos.length, criado: agoraLoja(), fim: null, cobertura: r.cobertura, semEnd: (r.sem_endereco && r.sem_endereco.lotes) || 0, setores: r.setores || {}, nomes: r.nomes_gondolas || {}, minhas: !!minhas,
-        itens: r.enderecos.map(e => ({ e: e.endereco, g: e.gondola, lotes: e.lotes, venc: e.vencidos, urg: e.urgentes, etq: e.etiquetar, dias: e.dias_sem, ok: e.valido, feito: false, pulou: false })),
+        itens: r.enderecos.map(e => ({ e: e.endereco, g: e.gondola, lotes: e.lotes, venc: e.vencidos, urg: e.urgentes, etq: e.etiquetar, dias: e.dias_sem, ok: e.valido, sorteado: e.sorteado, feito: false, pulou: false })),
         tally: novoTally() };
       salvaTurno(); emTurno = -1; desenhaDia();
     } catch (e) { toast(e.status ? e.message : 'Sem conexão para montar a ronda', 'bad', 4000); }
@@ -576,11 +593,17 @@ const Coletor = (() => {
         <p class="muted">O app escolhe os endereços onde há mais a perder ou mais tempo sem conferir, já na ordem de caminhada.</p>
         <div class="f" style="margin-top:14px">Quantos endereços hoje?</div>
         <div class="chips" id="rTam" style="margin-top:6px">${[5, 10, 20].map(x => `<button class="chip" data-n="${x}" aria-pressed="${x === n}">${x}</button>`).join('')}</div>
+        <div id="rTempo"></div>
         <div id="rFiltro"></div>
         <button id="rGerar" class="big primary" style="margin-top:16px">Gerar ronda de hoje</button>
         <div id="rPainel" style="margin-top:18px"></div>
         <button id="rManual" class="sm" style="margin-top:14px">Conferir um endereço específico</button></div>`;
       painelSemana(); carregaMinhas();
+      tempoN = null;
+      tempoTela = typeof RondaTempo === 'undefined' ? null : RondaTempo.montar($('#rTempo'), {
+        setores: () => (lsGet('rondaMinhas', true) ? MINHAS : []),
+        aoEscolher: escolhido => { tempoN = escolhido; const marcado = escolhido ?? +lsGet('rondaN', 10); $$('#rTam .chip').forEach(c => c.setAttribute('aria-pressed', +c.dataset.n === marcado)); },
+      });
       return;
     }
     if (turno.fim) { box.innerHTML = resumoTurno(); return; }
@@ -592,7 +615,7 @@ const Coletor = (() => {
       g = t.g;
       return cab + `<button class="alvo ${t.feito ? 'feito' : ''} ${k === prox ? 'prox' : ''}" data-i="${k}" id="al-${k}">
         <span class="aend">${esc(t.e)}</span><span class="adesc">${esc(descEndereco(t.e)) || ''}${setorTxt(t)}${t.pulou && !t.feito ? ' · pulado' : ''}</span>
-        <span class="achips">${t.feito ? '<span class="rc ok">conferido</span>' : chipsEnd(t)}</span>
+        <span class="achips">${VagaCega.marca(t)}${t.feito ? '<span class="rc ok">conferido</span>' : chipsEnd(t)}</span>
         <span class="ach">${t.feito ? ico('check') : ico('chevron')}</span></button>`;
     }).join('');
     box.innerHTML = `<div class="rd-head"><b>${feitos} de ${turno.n} endereços</b><span class="muted small">cobre ${turno.cobertura.toLocaleString('pt-BR')}% da exposição estimada${turno.minhas ? ' das suas gôndolas' : ''}</span></div>
@@ -767,10 +790,19 @@ const Coletor = (() => {
       const alvo = outros[Math.max(0, outros.map(rot).indexOf(d.d))];
       if (!(await filaEnviada())) return;
       try {
-        await api('/api/lotes/misturar', { method: 'POST', body: { origem_id: it.id, destino_id: alvo.id, qtd: +d.q } });
+        await api('/api/lotes/misturar', { method: 'POST', body: { client_id: idMistura(it, alvo, +d.q), origem_id: it.id, destino_id: alvo.id, qtd: +d.q } });
+        lsSet('mistura', null);
         toast('Registrado. O lote ' + alvo.lote + ' agora vale pela validade mais curta.', 'ok', 3500);
         return carregaRonda(rondaEnd, true);       // os dois lotes mudaram no servidor: a próxima contagem parte do saldo novo
-      } catch (e) { toast(e.message, 'bad', 5000); return desenhaRonda(); }
+      } catch (e) {
+        if (!e.dados?.vencido) { toast(e.message, 'bad', 5000); return desenhaRonda(); }
+        // vencido não completa outra caixa: recarrega (a lista pode ser de antes de vencer) e leva até a retirada
+        toast(e.message, 'bad', 8000);
+        await carregaRonda(rondaEnd, true);
+        const retira = document.querySelector('#ri-' + it.id + ' [data-r="ret"]');
+        retira?.scrollIntoView({ block: 'center' });
+        return retira?.focus();
+      }
     }
     if (a === 'cval') {
       const d = await dialogo({ titulo: 'Confirmar validade', sub: `${it.nome} · lote ${it.lote}`, campos: [{ id: 'v', label: 'Validade (DDMMAA, DD/MM/AAAA ou MM/AA)', valor: '', inputmode: 'numeric' }] });
@@ -858,6 +890,7 @@ const Coletor = (() => {
     $('#tContar').addEventListener('click', () => setTipo('CONTAGEM'));
     $('#tPreco').addEventListener('click', () => setTipo('PRECO'));
     Auditoria.liga($('#m-auditoria'));
+    if (typeof PerguntaDoDia !== 'undefined') PerguntaDoDia.montar($('#perguntaDia'));
 
     // câmera
     $$('button.cam').forEach(b => b.addEventListener('click', async () => {
@@ -952,7 +985,7 @@ const Coletor = (() => {
       const t = e.target.closest('button, a');
       if (!t) return;
       if (t.dataset.n) { lsSet('rondaN', +t.dataset.n); desenhaDia(); }
-      else if (t.dataset.minhas) { const liga = t.dataset.minhas === '1'; lsSet('rondaMinhas', liga); t.setAttribute('aria-pressed', liga); t.dataset.minhas = liga ? '0' : '1'; }
+      else if (t.dataset.minhas) { const liga = t.dataset.minhas === '1'; lsSet('rondaMinhas', liga); t.setAttribute('aria-pressed', liga); t.dataset.minhas = liga ? '0' : '1'; tempoN = null; tempoTela?.refazer(); }
       else if (t.id === 'rGerar') gerarTurno();
       else if (t.id === 'rManual') { emTurno = -1; mostraRonda('escolha'); }
       else if (t.id === 'rNova') { turno = null; salvaTurno(); desenhaDia(); }

@@ -541,7 +541,8 @@ const Conferencias = (() => {
           const f = await api('/api/conferencias/' + sid + '/faltantes');
           if (f.modulos.length) {
             const r = await CadProduto.faltantes(f);
-            if (r) { enviando = true; const x = await api('/api/conferencias/' + sid + '/faltantes', { method: 'POST', body: { itens: r.itens, operador: op() } }); toast(pl(x.resolvidos, 'lote atualizado no estoque', 'lotes atualizados no estoque'), 'ok', 4000); }
+            const visto = new Map(f.modulos.flatMap(m => m.faltam).map(l => [l.id, l.visto_ate]));
+            if (r) { enviando = true; const x = await api('/api/conferencias/' + sid + '/faltantes', { method: 'POST', body: { itens: r.itens.map(i => ({ ...i, visto_ate: visto.get(i.lote_id) })), operador: op() } }); toast(pl(x.resolvidos, 'lote atualizado no estoque', 'lotes atualizados no estoque'), 'ok', 4000); }
           }
         } catch (er) {
           // recusa do servidor, ou dúvida se a baixa entrou: a conferência continua aberta, senão os lotes ficariam sem resolver

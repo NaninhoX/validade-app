@@ -9,6 +9,7 @@ const ROTAS = {
   coletor: { titulo: 'Coletor', sub: () => 'Receber, conferir, dar baixa e buscar' },
   estoque: { titulo: 'Estoque', sub: () => 'Todos os lotes em loja' },
   mov: { titulo: 'Movimentações', sub: () => 'Tudo que o coletor e o painel registraram' },
+  aprender: { titulo: 'Aprendizado', sub: () => 'O que o app previu, o que se achou e o que melhorou' },
   config: { titulo: 'Configurações', sub: () => 'Regras, equipe e dados' },
   conferencias: { titulo: 'Conferências', sub: () => 'Bipagem em rajada: recebimento, validade e contagem' },
   conferencia: { titulo: 'Conferência', sub: () => 'Leia os códigos de barras em sequência' },
@@ -36,19 +37,23 @@ function dialogo({ titulo, sub, campos, ok = 'Confirmar' }) {
   });
 }
 
-async function enviar(body, msg) {
+async function enviar(body, msg, mudou) {
   try {
     const r = await api('/api/leituras', { method: 'POST', body: { client_id: uuid(), operador: S.op, ...body } });
     toast(msg + (r.avisos?.length ? ' — ' + r.avisos.join(' · ') : ''), 'ok', 4500);
     return true;
-  } catch (e) { toast(e.message, 'bad', 5000); return false; }
+  } catch (e) {
+    const velha = mudou && e.status === 409;
+    toast(velha && /saldo mudou/i.test(e.message) ? mudou : e.message, 'bad', 5000);
+    return velha;                                   // tela velha: quem chamou recarrega a lista
+  }
 }
 
 // ---------- casca ----------
 function pintaNav(nome) {
   if (nome === 'conferencia') nome = 'conferencias';
   $$('.nav[data-r], .sheet-item[data-r]').forEach(a => { if (a.dataset.r === nome) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  const sec = ['mov', 'config', 'conferencias'].includes(nome);
+  const sec = ['mov', 'config', 'conferencias', 'aprender'].includes(nome);
   const mb = $('#maisBtn'); if (sec) mb.setAttribute('aria-current', 'page'); else mb.removeAttribute('aria-current');
   movePilula();
 }
@@ -392,6 +397,8 @@ PAGINAS.conferencias = async () => { await Conferencias.lista(view); return null
 PAGINAS.conferencia = async q => { await Conferencias.burst(view, q.get('id')); return null; };
 PAGINAS.folha = async () => Folha.html();
 PAGINAS.folha.ligar = () => Folha.ligar();
+PAGINAS.aprender = async () => Aprender.casca();
+PAGINAS.aprender.ligar = () => Aprender.ligar();
 
 // ---------- mapa ----------
 PAGINAS.mapa = async q => { await Mapa.render(view, { admin: S.admin }, q); return null; };
@@ -525,7 +532,9 @@ async function acaoLote(e) {
     if (d) ok = await enviar({ tipo: 'BAIXA', lote_id: l.id, qtd: d.qtd, motivo: d.motivo, causa: d.causa }, 'Baixa registrada');
   } else if (b.dataset.act === 'ajuste') {
     const d = await dialogo({ titulo: 'Ajustar quantidade', sub: `${nome} — saldo ${l.qtd}`, campos: [{ id: 'qtd', label: 'Quantidade contada', tipo: 'number', min: 0, valor: l.qtd, inputmode: 'numeric' }] });
-    if (d) ok = await enviar({ tipo: 'AJUSTE', lote_id: l.id, qtd: d.qtd, motivo: 'Ajuste pelo painel' }, 'Quantidade ajustada');
+    // vai o saldo que a tela mostrava: se outra pessoa mexeu no lote, o servidor recusa e a lista é recarregada
+    if (d) ok = await enviar({ tipo: 'AJUSTE', lote_id: l.id, qtd: d.qtd, motivo: 'Ajuste pelo painel', saldo_visto: l.qtd, atualizado_visto: l.atualizado_em }, 'Quantidade ajustada',
+      'O saldo mudou e nada foi gravado. Confira o número novo na lista e ajuste de novo.');
   } else {
     const d = await dialogo({ titulo: 'Mover de endereço', sub: `${nome} — saldo ${l.qtd}`, campos: [
       { id: 'qtd', label: 'Quantidade a mover', tipo: 'number', min: 1, valor: l.qtd, inputmode: 'numeric' },
@@ -708,7 +717,7 @@ PAGINAS.config.ligar = () => {
 // ---------- início ----------
 (async () => {
   for (const [id, ic] of [['i-geral', 'grid'], ['i-mapa', 'map'], ['i-estoque', 'layers'], ['i-mov', 'clock'], ['i-config', 'sliders'], ['i-coletor', 'scan'], ['i-mais', 'more'], ['i-conferencias', 'clipboard'], ['m-conferencias', 'clipboard'],
-    ['i-tv', 'tv'], ['m-tv', 'tv'], ['i-planograma', 'layers'], ['m-planograma', 'layers'], ['m-mov', 'clock'], ['m-config', 'sliders'], ['m-export', 'download'], ['m-sair', 'logout']]) $('#' + id).innerHTML = ico(ic, 22);
+    ['i-aprender', 'trend'], ['m-aprender', 'trend'], ['i-tv', 'tv'], ['m-tv', 'tv'], ['i-planograma', 'layers'], ['m-planograma', 'layers'], ['m-mov', 'clock'], ['m-config', 'sliders'], ['m-export', 'download'], ['m-sair', 'logout']]) $('#' + id).innerHTML = ico(ic, 22);
   $('#atualiza').innerHTML = ico('refresh');
   $('#export').innerHTML = ico('download') + ' Exportar planilha (.xlsx)';
   $('#brief').innerHTML = ico('clock') + ' Briefing do dia';

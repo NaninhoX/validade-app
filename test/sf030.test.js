@@ -137,9 +137,9 @@ test('venda antiga desfeita por quem vendeu, depois de a tela abrir, recusa a co
 });
 
 test('contagem própria aceita no meio não esconde a de outra pessoa', async () => {
-  const v = (await S.esperadoNoEndereco(db, '3-A-1')).itens[0], ts = new Date().toISOString();
-  await pausa();
+  const v = (await S.esperadoNoEndereco(db, '3-A-1')).itens[0];
   await outra({ tipo: 'CONTAGEM', qtd: 7 });
+  const ts = new Date().toISOString();                 // contagem cega mais velha que a de outra pessoa é recusada (SF-035)
   await S.leitura(db, { lote_id: v.id, operador: 'ANA', tipo: 'CONTAGEM', qtd: 10, client_id: 'c1', ts });
   await assert.rejects(S.leitura(db, { lote_id: v.id, operador: 'ANA', tipo: 'CONTAGEM', qtd: 9, client_id: 'c2', depois_de: ['c1'], ...{ saldo_visto: v.qtd, atualizado_visto: v.atualizado_em } }), { status: 409 });
 });
