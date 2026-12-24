@@ -176,6 +176,16 @@ test('layout: escala (px por cm) é validada e persistida; caixa derivada pode s
   db.apagar();
 });
 
+test('login: tentativas simultâneas não furam o limite do PIN', async () => {
+  const db = await novoDb();
+  await A.salvarUsuario(db, { nome: 'ana', pin: '123456', papel: 'admin' });
+  const r = await Promise.all(Array.from({ length: 20 }, () => A.login(db, 'ANA', '000000').catch(e => e.status)));
+  assert.deepEqual([r.filter(x => x === 401).length, r.filter(x => x === 429).length], [4, 16]);
+  await assert.rejects(A.login(db, 'ANA', '123456'), /Muitas tentativas/);
+  await db.run("UPDATE usuarios SET bloqueado_ate='2020-01-01T00:00:00.000Z'");
+  assert.equal((await A.login(db, 'ANA', '123456')).nome, 'ANA');           // bloqueio vencido
+});
+
 test('login: PIN com hash, bloqueio após 5 erros e papéis', async () => {
   const db = await novoDb();
   await A.salvarUsuario(db, { nome: 'ana', pin: '123456', papel: 'admin' });
@@ -690,4 +700,46 @@ test('cobertura de validade e fila de módulos a conferir', async () => {
   const bia = r.cobertura_pessoas.find(p => p.nome === 'BIA'), ana = r.cobertura_pessoas.find(p => p.nome === 'ANA');
   assert.equal(bia.pct_valor, 100); assert.equal(ana.pct_valor, 0);
   assert.equal(r.cobertura_pessoas[0].nome, 'ANA');                                                              // quem está mais atrás vem primeiro
+});
+
+test('retirada identifica lote, preserva saldo parcial e rastreia operador sem duplicar', async () => {
+  const db = await novoDb();
+  for (const lote of ['L1','L2']) await S.leitura(db, { ...base, lote, validade:mais(-2), tipo:'RECEBIMENTO', qtd:10 });
+  const [l,b] = (await S.retiradas(db)).itens;
+  const conferir = x => ({ codigo:x.lote, saldo:x.qtd, ean:x.ean, endereco:x.endereco, validade:x.validade, atualizado_em:x.atualizado_em });
+  const d = { lote_id:l.id, client_id:'ret1', operador:'ANA', causa:'Giro baixo', qtd:6, conferencia:conferir(l) };
+  await assert.rejects(S.retirar(db,{...d, conferencia:{...d.conferencia,codigo:b.lote}}), /digitado/);
+  await S.retirar(db,d);
+  assert.equal((await S.retirar(db,d)).duplicado,true);
+  await assert.rejects(S.retirar(db,{...d,client_id:'stale',qtd:1}), /mudou/);
+  const r=await S.retiradas(db);
+  assert.equal(r.hojeRma.length,1);
+  assert.equal(r.hojeRma[0].operador,'ANA');
+  assert.deepEqual(r.itens.map(x=>[x.id,x.qtd,x.retiradas]),[[l.id,4,6],[b.id,10,0]]);
+  const fim=await S.retirar(db,{...d,client_id:'ret2',qtd:4,conferencia:conferir(r.itens[0])});
+  assert.deepEqual((await S.retiradas(db)).itens.map(x=>x.id),[b.id]);
+  await S.desfazer(db,fim.grupo);
+  assert.equal((await S.retiradas(db)).itens[0].retiradas,6);
+});
+test('retirada rápida bloqueia produto no prazo e lote sem identificação', async () => {
+  const db=await novoDb();
+  for(const [lote,dias] of [['L1',20],['S/L',-1]]) {
+    const {lote:l}=await S.leitura(db,{...base,lote,validade:mais(dias),tipo:'RECEBIMENTO',qtd:5});
+    await assert.rejects(S.retirar(db,{lote_id:l.id,operador:'ANA',client_id:'x',qtd:1,causa:'Giro baixo',
+      conferencia:{...l,saldo:5,codigo:lote}}),/identificação/);
+  }
+  assert.equal((await S.retiradas(db)).hojeRma.length,0);
+});
+
+test('duas retiradas simultâneas com o mesmo saldo registram um único evento', async () => {
+  const db=await novoDb();
+  const {lote:l}=await S.leitura(db,{...base,validade:mais(0),tipo:'RECEBIMENTO',qtd:10});
+  const resultados=await Promise.allSettled(['A','B'].map(op=>S.retirar(db,{
+    operador:op,client_id:op,lote_id:l.id,qtd:3,causa:'Giro baixo',conferencia:{...l,codigo:l.lote,saldo:10}
+  })));
+  assert.equal(resultados.filter(x=>x.status==='fulfilled').length,1);
+  assert.match(resultados.find(x=>x.status==='rejected').reason.message,/mudou/);
+  const r=await S.retiradas(db);
+  assert.equal(r.itens[0].qtd,7);
+  assert.equal(r.hojeRma.length,1);
 });

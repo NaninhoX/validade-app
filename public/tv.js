@@ -1,5 +1,5 @@
 'use strict';
-// Modo TV: painel de parede, sempre escuro, que se atualiza sozinho a cada minuto (#/tv).
+// Modo TV: painel de parede, no tema do app, que se atualiza sozinho a cada minuto (#/tv).
 // Dados: /api/resumo (KPIs, status, muro, marcas), /api/mapa (planta com calor), /api/fila (o que fazer),
 // /api/conferencias/hoje e /api/auditoria/painel (rotina do dia). Tudo desenhado em SVG/HTML, sem biblioteca.
 (() => {
@@ -12,7 +12,7 @@
 
   async function busca() {
     const opc = u => api(u).catch(() => null);
-    const [resumo, mapa, fila, hoje, aud] = await Promise.all([api('/api/resumo'), opc('/api/mapa'), opc('/api/fila?limite=8'), opc('/api/conferencias/hoje'), opc('/api/auditoria/painel?semanas=4')]);
+    const [resumo, mapa, fila, hoje, aud] = await Promise.all([api('/api/resumo'), opc('/api/mapa?resumo=1'), opc('/api/fila?limite=8'), opc('/api/conferencias/hoje'), opc('/api/auditoria/painel?semanas=4')]);
     return { resumo, mapa, fila: fila || [], hoje, aud };
   }
 
@@ -44,7 +44,7 @@
     const m = d.resumo.muro.filter(x => x.chave !== 'Depois' || x.qtd > 0), max = Math.max(1, ...m.map(x => x.qtd));
     const W = 560, H = 190, bw = W / m.length;
     const barras = m.map((x, i) => {
-      const h = Math.round(x.qtd / max * (H - 44)), v = x.chave === 'Vencidos', cor = v ? 'var(--bad)' : i <= 2 ? 'var(--warn)' : 'var(--accent)';
+      const h = Math.round(x.qtd / max * (H - 44)), cor = corMuro(x.chave, i - 1, d.resumo.por_status[0].cor);
       return `<g><rect x="${i * bw + bw * .18}" y="${H - 22 - h}" width="${bw * .64}" height="${Math.max(h, x.qtd ? 2 : 0)}" rx="3" fill="${cor}"/>
         <text x="${i * bw + bw / 2}" y="${H - 26 - h}" text-anchor="middle" class="tv-bv">${x.qtd ? int(x.qtd) : ''}</text>
         <text x="${i * bw + bw / 2}" y="${H - 6}" text-anchor="middle" class="tv-bl">${esc(rotuloMes(x.chave))}</text></g>`;
@@ -82,7 +82,7 @@
     if (!d.fila.length) return '<div class="tv-vazio">Nada urgente agora.</div>';
     return '<div class="tv-lista"><div class="tv-rola">' + d.fila.slice(0, 14).map(i => {
       const venc = i.dias <= 0;
-      return `<div class="tv-fz"><i style="background:${i.cor}"></i><div><b>${esc(i.nome || i.ean)}</b><small>${esc(i.endereco || 'sem endereço')} · ${i.qtd} un. · ${venc ? 'venceu há ' + (-i.dias) + ' d' : 'vence em ' + i.dias + ' d'}</small></div><span class="tv-ac ${venc ? 'ret' : 'etq'}">${venc ? 'Retirar' : i.desconto ? 'Etiquetar ' + i.desconto + '%' : 'Frente'}</span></div>`;
+      return `<div class="tv-fz"><i style="background:${i.cor}"></i><div><b>${esc(i.nome || i.ean)}</b><small>${esc(i.endereco || 'sem endereço')} · ${i.qtd} un. · ${venc ? 'venceu há ' + (-i.dias) + ' d' : 'vence em ' + i.dias + ' d'}</small></div><span class="tv-ac ${venc ? 'tv-ret' : 'tv-etq'}">${venc ? 'Retirar' : i.desconto ? 'Etiquetar ' + i.desconto + '%' : 'Frente'}</span></div>`;
     }).join('') + '</div></div>';
   }
 
@@ -114,8 +114,9 @@
     const agora = new Date();
     return `<div class="tv" id="tvRaiz">
       <header class="tv-top">
-        <div class="tv-nome">${ico('map')}<span>Loja AP52 · São Pedro</span><small>Controle de validade</small></div>
+        <div class="tv-nome">${ico('map')}<span>${esc(nomeLoja())}</span><small>Controle de validade</small></div>
         <div class="tv-rel"><b id="tvHora">${horaSP(agora)}</b><span id="tvData">${esc(agora.toLocaleDateString('pt-BR', { timeZone: SP, weekday: 'long', day: 'numeric', month: 'long' }))}</span><small id="tvAtu">Atualizado às ${horaSP(agora).slice(0, 5)}</small></div>
+        <button class="btn tv-sair" id="tvTema" type="button">${ico('sun')} Claro ou escuro</button>
         <a class="btn tv-sair" href="#/geral">${ico('x')} Sair do modo TV</a>
       </header>
       <div id="tvCorpo" class="tv-corpo">${corpo(d, true)}</div>
@@ -155,6 +156,7 @@
       const agora = new Date();
       $('#tvHora').textContent = horaSP(agora);
       $('#tvData').textContent = agora.toLocaleDateString('pt-BR', { timeZone: SP, weekday: 'long', day: 'numeric', month: 'long' });
+      if (document.hidden) { seg = 60; return; }        // aba escondida não busca; ao voltar, atualiza na hora
       if (++seg < 60 || ocupado) return;
       seg = 0; ocupado = true;
       const atu = $('#tvAtu');
@@ -171,5 +173,12 @@
   }
 
   PAGINAS.tv = async () => { DADOS = await busca(); return html(DADOS); };
-  PAGINAS.tv.ligar = () => { if ($('#tvRaiz')) inicia(); };
+  PAGINAS.tv.ligar = () => {
+    if (!$('#tvRaiz')) return;
+    $('#tvTema').addEventListener('click', () => {                       // a mesma escolha de Aparência, guardada neste aparelho
+      const escuro = getComputedStyle(document.documentElement).colorScheme === 'dark';
+      $(`#segTema [data-v=${escuro ? 'claro' : 'escuro'}]`).click();
+    });
+    inicia();
+  };
 })();

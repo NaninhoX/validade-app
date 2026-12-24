@@ -33,14 +33,14 @@
   const py = v => H - pad - (v - min) / ((max - min) || 1) * (H - 2 * pad);
   let seg = '', path = '';
   b.tendencia.forEach((t, i) => { if (t.valor === null) { seg = ''; return; } path += `${seg ? 'L' : 'M'}${px(i).toFixed(1)},${py(t.valor).toFixed(1)} `; seg = 'x'; });
-  const pontos = b.tendencia.map((t, i) => t.valor === null ? '' : `<circle cx="${px(i).toFixed(1)}" cy="${py(t.valor).toFixed(1)}" r="2.6" fill="#013a7b"/>`).join('');
-  const spark = reais.length ? `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Vencido em estoque nas últimas 4 semanas"><line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="#c9d3e0"/><path d="${path}" fill="none" stroke="#013a7b" stroke-width="1.6"/>${pontos}</svg>` : '';
+  const pontos = b.tendencia.map((t, i) => t.valor === null ? '' : `<circle cx="${px(i).toFixed(1)}" cy="${py(t.valor).toFixed(1)}" r="2.6" fill="#1b1b1b"/>`).join('');
+  const spark = reais.length ? `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Vencido em estoque nas últimas 4 semanas"><line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="#d1d1d1"/><path d="${path}" fill="none" stroke="#1b1b1b" stroke-width="1.6"/>${pontos}</svg>` : '';
   const legenda = b.tendencia.map(t => `<li>${t.semana === 'hoje' ? 'hoje' : t.semana}: <b>${t.valor === null ? 'sem registro' : brl(t.valor)}</b></li>`).join('');
   const aviso = !b.historico.inicio ? 'Sem histórico ainda.' : !b.historico.completo ? `Histórico começou em ${dt(b.historico.inicio)}: ainda não há 4 semanas completas.` : '';
 
   const pend = b.pendentes;
   $('#folha').innerHTML = `
-    <header><div><h1>Briefing semanal · AP52 São Pedro</h1><div style="color:#364a68">Controle de validade, para o gerente e a rede</div></div><div class="d"><b>Semana de ${dt(b.periodo.de)} a ${dt(b.periodo.ate)}</b></div></header>
+    <header><div><h1>Briefing semanal · ${esc(nomeLoja())}</h1><div style="color:#424242">Controle de validade, para o gerente e a rede</div></div><div class="d"><b>Semana de ${dt(b.periodo.de)} a ${dt(b.periodo.ate)}</b></div></header>
     <h2>1. Indicadores <span>esta semana contra a anterior</span></h2>
     <div class="kpis kpis4">
       ${kpi('Vencido em estoque', k.vencido_valor, brl, lotesTxt(k.vencido_lotes), baseSnap, 'r')}
@@ -58,5 +58,5 @@
     <h2>5. Pendências <span>gôndolas sem ronda há mais de ${pend.limite_dias} dias</span></h2>
     ${pend.total ? `<div class="pend">${pend.itens.map(g => `<span><span class="cx"></span> <b>${esc(g.nome)}</b> <span class="venc">${g.nunca ? 'nunca contada' : g.dias_sem_ronda + ' d'}</span></span>`).join('')}</div>${pend.total > pend.itens.length ? `<p class="nota">+ ${pend.total - pend.itens.length} gôndolas além destas.</p>` : ''}` : '<p class="vazio">Todas as gôndolas com estoque tiveram ronda recente.</p>'}
     <footer><span>Visto do gerente: ______________________ &nbsp; Data: ____/____/______</span><span>Gerado em ${new Date().toLocaleString('pt-BR')}</span></footer>`;
-  document.title = 'Briefing semanal ' + dt(b.hoje).replace(/\//g, '-') + ' · AP52';
+  document.title = 'Briefing semanal ' + dt(b.hoje).replace(/\//g, '-') + ' · ' + nomeLoja();
 })();

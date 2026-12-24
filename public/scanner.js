@@ -31,9 +31,12 @@ const Scanner = (() => {
     return zxingPronto;
   }
 
+  let ac = null;                  // um só: criar um a cada bipe acumula áudio aberto no aparelho
   function beep(ok = true) {
     try {
-      const ac = new (window.AudioContext || window.webkitAudioContext)(), o = ac.createOscillator(), g = ac.createGain();
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state === 'suspended') ac.resume();
+      const o = ac.createOscillator(), g = ac.createGain();
       o.frequency.value = ok ? 1040 : 240; o.connect(g); g.connect(ac.destination); g.gain.value = 0.1; o.start(); o.stop(ac.currentTime + (ok ? 0.1 : 0.3));
     } catch { /* sem áudio */ }
     if (navigator.vibrate) navigator.vibrate(ok ? 60 : 200);
@@ -188,5 +191,5 @@ const Scanner = (() => {
     });
   }
 
-  return { abrir, gtinValido, chaveValida };
+  return { abrir, gtinValido, chaveValida, carregaZxing };
 })();

@@ -1,0 +1,85 @@
+/* StockFlow · tokens v2: interface ORIGINAL do app com a marca nova (direção Grafite)
+   Neutros, raios, espaçamento e movimento são os de app.css. Mudam a cor de ação, a marca e
+   reparos de contraste. Carregar DEPOIS de app.css e das demais folhas.
+   Outras direções: marcas.css. Contrastes: node medir-contraste.mjs */
+
+:root, [data-theme=light] {
+  --bg: #f5f5f5; --surface: #ffffff; --surface-2: #fafafa; --raised: #ffffff;
+  --ink: #242424; --ink-2: #424242; --muted: #616161; --faint: #707070;
+  --line: #e0e0e0; --line-2: #d1d1d1;
+  --glass: rgba(245, 245, 245, .92);
+  --heat-empty: #e8e8e8;
+
+  --accent: #1b1b1b; --accent-ink: #ffffff; --accent-soft: rgba(27, 27, 27, .08);
+  --brand: #1b1b1b; --brand-sky: #e8e8e8; --brand-mark: #ffffff;
+  --brand-red: #b90e1d; --brand-green: #107c10; /* app.css cita estes nomes; deixam de ser cores de loja */
+  --brand-teal: #424242; --brand-mint: #d6d6d6;
+
+  --bad:  #b90e1d; --bad-ink:  #ffffff; --bad-bg:  #fbe7e9;
+  --crit: #a8430a; --crit-ink: #ffffff; --crit-bg: #fdeadd;
+  --warn: #8a5300; --warn-ink: #ffffff; --warn-bg: #fbf0d0;
+  --good: #0e700e; --good-ink: #ffffff; --good-bg: #e2f2e2;
+
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, .06);
+  --shadow-2: 0 2px 6px rgba(16, 24, 40, .06), 0 12px 28px rgba(16, 24, 40, .12);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) {
+    --bg: #1f1f1f; --surface: #292929; --surface-2: #333333; --raised: #383838;
+    --ink: #fafafa; --ink-2: #d6d6d6; --muted: #adadad; --faint: #a1a1a1;
+    --line: #3d3d3d; --line-2: #525252;
+    --glass: rgba(31, 31, 31, .92);
+    --heat-empty: #3a3a3a;
+    --accent: #f2f2f2; --accent-ink: #161616; --accent-soft: rgba(242, 242, 242, .12);
+    --brand: #4d4d4d; --brand-sky: #333333; --brand-mark: #ffffff;
+    --brand-red: #f2969d; --brand-green: #6cc46c;
+    --brand-teal: #d6d6d6; --brand-mint: #d6d6d6;
+    --bad:  #ff7583; --bad-ink:  #2a0509; --bad-bg:  #45262a;
+    --crit: #ff9d5c; --crit-ink: #2b1000; --crit-bg: #443025;
+    --warn: #f7a24b; --warn-ink: #2a1500; --warn-bg: #433322;
+    --good: #55d06b; --good-ink: #052405; --good-bg: #26392a;
+    --shadow-1: 0 0 2px rgba(0, 0, 0, .24), 0 1px 2px rgba(0, 0, 0, .28);
+    --shadow-2: 0 0 8px rgba(0, 0, 0, .3), 0 8px 16px rgba(0, 0, 0, .28);
+    color-scheme: dark;
+  }
+}
+
+/* cópia do bloco escuro para a escolha manual em Aparência; manter os dois iguais */
+:root[data-theme=dark], [data-theme=dark] {
+  --bg: #1f1f1f; --surface: #292929; --surface-2: #333333; --raised: #383838;
+  --ink: #fafafa; --ink-2: #d6d6d6; --muted: #adadad; --faint: #a1a1a1;
+  --line: #3d3d3d; --line-2: #525252;
+  --glass: rgba(31, 31, 31, .92);
+  --heat-empty: #3a3a3a;
+  --accent: #f2f2f2; --accent-ink: #161616; --accent-soft: rgba(242, 242, 242, .12);
+  --brand: #4d4d4d; --brand-sky: #333333; --brand-mark: #ffffff;
+  --brand-red: #f2969d; --brand-green: #6cc46c;
+  --brand-teal: #d6d6d6; --brand-mint: #d6d6d6;
+  --bad:  #ff7583; --bad-ink:  #2a0509; --bad-bg:  #45262a;
+  --crit: #ff9d5c; --crit-ink: #2b1000; --crit-bg: #443025;
+  --warn: #f7a24b; --warn-ink: #2a1500; --warn-bg: #433322;
+  --good: #55d06b; --good-ink: #052405; --good-bg: #26392a;
+  --shadow-1: 0 0 2px rgba(0, 0, 0, .24), 0 1px 2px rgba(0, 0, 0, .28);
+  --shadow-2: 0 0 8px rgba(0, 0, 0, .3), 0 8px 16px rgba(0, 0, 0, .28);
+  color-scheme: dark;
+}
+
+/* iguais nos dois temas: valores do app.css */
+:root {
+  --font: Geist, "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-display: Geist, "Segoe UI Variable Display", "Segoe UI", Roboto, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Menlo, "Roboto Mono", monospace;
+  --fs-xs: 11.5px; --fs-s: 12.5px; --fs-m: 14px; --fs-l: 16px; --fs-xl: 20px; --fs-2xl: 24px; --fs-3xl: 30px;
+  --fw-regular: 400; --fw-medium: 500; --fw-semi: 600; --fw-bold: 700;
+  --e1: 4px; --e2: 8px; --e3: 12px; --e4: 16px; --e5: 20px; --e6: 24px; --e7: 32px;
+  --touch: 48px; --touch-lg: 56px;
+  --r-sm: 4px; --r: 6px; --r-lg: 8px; --r-xl: 14px;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --spring: cubic-bezier(.34, 1.4, .64, 1);
+  --d1: 120ms; --d2: 220ms; --d3: 420ms;
+}

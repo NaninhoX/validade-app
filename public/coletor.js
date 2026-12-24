@@ -3,53 +3,128 @@
 const Fila = (() => {
   const ler = () => lsGet('fila', []);
   const rejeitados = () => lsGet('rejeitados', []);
-  let enviando = false;
+  let corrida = null, denovo = false;
+  const donos = new Map(), rotulos = new Map();   // quem espera a resposta de cada leitura e como mostrá-la se for recusada
+  const grava = (chave, valor) => localStorage.setItem(chave, JSON.stringify(valor));
+  const guarda = body => grava('fila', [...ler(), body]);
+  const enviarLeitura = async body => {
+   const r = await api('/api/leituras', {
+    method: 'POST', body: { ...body, conferir_operador: true }, tentativas: 0, semRedirect: true,
+    limite: 20000,        // envio pendurado não segura a fila; repetir é seguro porque o client_id é o mesmo
+   });
+   if (r?.ok !== true) throw new Error('Resposta inesperada do servidor.');   // sem confirmação, a leitura continua no aparelho
+   return r;
+  };
+  // recusa definitiva só quando o StockFlow explica o motivo; 402 ou 404 de hospedagem ou proxy é problema passageiro
+  const adiavel = e => !e.status || !e.dados?.erro || [401, 403, 408, 425, 429].includes(e.status) || e.status >= 500;
+  const remove = body => grava('fila', ler().filter(item => item.client_id !== body.client_id));
+  const descarta = body => { grava('rejeitados', rejeitados().filter(item => item.body.client_id !== body.client_id)); atualiza(); };
 
+  const refaz = body => { guarda(body); descarta(body); enviar(); };   // recusado volta para a fila com o mesmo client_id
+
+  const pendencias = () => ler().length + lsGet('confFila', []).length + lsGet('confRondas', []).length;
   function atualiza() {
-    const n = ler().length + lsGet('confFila', []).length, p = $('#sync'), t = $('#syncTxt');
+    const n = pendencias(), p = $('#sync'), t = $('#syncTxt');
+    const recusados = rejeitados().length;
     if (p) {
-      p.className = 'sync' + (!navigator.onLine ? ' off' : n ? ' pend' : '');
-      t.textContent = !navigator.onLine ? `Offline${n ? ' · ' + n : ''}` : n ? `Enviando ${n}…` : 'Online';
+      const semRede = typeof Rede !== 'undefined' && Rede.falhou;
+      p.className = 'sync' + (!navigator.onLine || recusados || semRede ? ' off' : n ? ' pend' : '');
+      t.textContent = !navigator.onLine ? `Offline${n ? ' · ' + n : ''}` : recusados ? `${recusados} recusado(s)` : semRede ? `Sem conexão${n ? ' · ' + n : ''}` : n ? `${n} no aparelho` : 'Online';
     }
     const rej = rejeitados(), box = $('#rejeitados');
     if (box) {
       box.hidden = !rej.length;
-      box.innerHTML = rej.length ? `<b>${rej.length} lançamento(s) recusado(s)</b>` + rej.map((r, i) => `<div style="margin-top:8px">${esc(r.body.ean || r.body.lote_id)} — ${esc(r.erro)} <button class="sm" data-i="${i}">descartar</button></div>`).join('') : '';
+      box.innerHTML = rej.length ? `<b>${rej.length} lançamento(s) recusado(s)</b>` + rej.map(r => `<div style="margin-top:8px">${esc(r.rotulo || r.body.ean || 'lote ' + r.body.lote_id)} — ${esc(r.erro)} <button class="sm" data-refaz="${esc(r.body.client_id)}">tentar de novo</button> <button class="sm" data-descarta="${esc(r.body.client_id)}">descartar</button></div>`).join('') : '';
     }
   }
 
-  async function enviar() {
-    if (enviando) return;
-    enviando = true;
-    try {
-      for (;;) {
-        const f = ler();
-        if (!f.length) break;
-        try {
-          const r = await api('/api/leituras', { method: 'POST', body: f[0], tentativas: 0 });
-          lsSet('fila', ler().slice(1));
-          if (r.avisos?.length) toast(r.avisos.join(' · '));
-        } catch (e) {
-          if (e.status) { const rej = rejeitados(); rej.push({ body: f[0], erro: e.message }); lsSet('rejeitados', rej); lsSet('fila', ler().slice(1)); }
-          else break; // sem rede: tenta depois
+  // uma volta na fila, em ordem; devolve false se precisou parar (sem rede ou falha temporária)
+  async function passada() {
+    if (!navigator.onLine) return false;
+    for (const body of ler()) {
+      // A outra aba pode ter confirmado este lançamento durante a requisição anterior.
+      if (!body.client_id || !ler().some(item => item.client_id === body.client_id)) continue;
+      if (typeof S !== 'undefined' && S.login && body.operador !== S.op) continue;
+      let resposta;
+      try {
+        const r = await enviarLeitura(body);
+        remove(body);
+        resposta = { r };
+      } catch (e) {
+        if (adiavel(e)) return false;
+        const rej = rejeitados();
+        if (!rej.some(item => item.body.client_id === body.client_id)) {
+          rej.push({ body, erro: e.message, rotulo: rotulos.get(body.client_id) });
+          grava('rejeitados', rej);
         }
+        remove(body);
+        resposta = { erro: e };
       }
-    } finally { enviando = false; atualiza(); }
+      const dono = donos.get(body.client_id);
+      donos.delete(body.client_id); rotulos.delete(body.client_id);
+      atualiza();
+      if (dono) dono(resposta);
+      else if (resposta.erro) toast('Lançamento recusado: ' + resposta.erro.message, 'bad', 8000);
+      else if (resposta.r?.avisos?.length) toast(resposta.r.avisos.join(' · '));
+    }
+    return true;
+  }
+
+  // Um envio por vez. Quem chamar durante o envio recebe a mesma promessa e garante mais uma volta (leitura que acabou de entrar).
+  function enviar() {
+    if (corrida) { denovo = true; return corrida; }
+    corrida = (async () => {
+      try { do { denovo = false; if (!(await passada())) break; } while (denovo); }
+      catch { toast('Não foi possível atualizar a fila no aparelho.', 'bad', 5000); }
+      finally { corrida = null; atualiza(); }
+    })();
+    return corrida;
+  }
+
+  // A leitura JÁ está gravada (guarda). Espera a resposta por até `espera` ms para a tela não travar no Wi-Fi ruim.
+  // Devolve { r } ou { erro } se o servidor respondeu a tempo; senão null, e o resultado chega depois em `tarde`.
+  function despacha(body, { espera, tarde, rotulo }) {
+    return new Promise(ok => {
+      let solto = false, relogio = null;
+      const solta = v => { if (solto) return; solto = true; clearTimeout(relogio); ok(v); };
+      donos.set(body.client_id, res => { if (solto) tarde(res); else solta(res); });
+      if (rotulo) rotulos.set(body.client_id, rotulo);
+      relogio = setTimeout(() => solta(null), espera);
+      enviar().then(() => solta(null));                  // o envio parou sem confirmar (sem rede): libera já
+    });
   }
 
   function inicia() {
     window.addEventListener('online', enviar);
     window.addEventListener('offline', atualiza);
-    setInterval(enviar, 10000);
-    $('#sync').addEventListener('click', () => { enviar(); toast(ler().length ? `${ler().length} lançamento(s) aguardando envio` : 'Tudo sincronizado', 'ok', 2200); });
+    setInterval(() => {
+      enviar();
+      if (typeof Rede !== 'undefined' && Rede.falhou && navigator.onLine) api('/api/ping', { tentativas: 0 }).catch(() => {});   // com a fila vazia, é o que faz o selo voltar
+    }, 10000);
+    window.addEventListener('storage', atualiza);
+    $('#sync').addEventListener('click', async () => {
+      await enviar();
+      if (typeof Conferencias !== 'undefined') await Conferencias.sincronizar();
+      atualiza();
+      const n = pendencias();
+      const alheios = typeof S !== 'undefined' && S.login && (ler().some(i => i.operador !== S.op)
+        || lsGet('confFila', []).some(i => (i.autorFila || i.body?.operador) !== S.op)
+        || lsGet('confRondas', []).some(i => i.operador !== S.op));
+      const revisar = rejeitados().length || lsGet('confRecusadas', []).length || lsGet('confPendCad', []).length;
+      const mensagem = alheios ? 'Há leituras de outra conta. Entre com o operador que registrou os itens.'
+        : n ? `${n} registro(s) no aparelho. Aguarde a confirmação do servidor.`
+        : revisar ? 'Há itens a revisar no coletor ou nas conferências.' : 'Fila de envio vazia.';
+      toast(mensagem, n || revisar ? '' : 'ok', 4000);
+    });
     atualiza(); enviar();
   }
 
-  return { ler, rejeitados, atualiza, enviar, inicia };
+  return { ler, rejeitados, atualiza, enviar, inicia, guarda, enviarLeitura, adiavel, despacha, descarta, refaz };
 })();
 
 const Coletor = (() => {
   let modo = 'entrada', tipoEntrada = 'RECEBIMENTO', produtoAtual = null;
+  let rondaLayout = '', baixaLayout = '';          // versão do layout da lista que a pessoa está vendo (servidor antigo não manda)
   let rondaItens = [], rondaFeitos = new Set(), bipados = new Set(), rondaEnd = '', rondaTs = 0, rondaChave = '';
   let turno = lsGet('turno', null), emTurno = -1;      // ronda do dia (guardada no aparelho até o fim do dia)
   let VALMIN = 0, MINHAS = [];       // validade mínima no recebimento; setores (gôndola-lado) sob responsabilidade de quem está logado
@@ -57,6 +132,7 @@ const Coletor = (() => {
   const enter = {};
 
   const nome = () => (typeof S !== 'undefined' && S.op) || 'COLETOR';
+  const comLayout = (body, layout) => (layout ? { ...body, layout } : body);
 
   // ---------- som / vibração ----------
   function beep(ok = true) {
@@ -69,18 +145,45 @@ const Coletor = (() => {
     if (!ok && navigator.vibrate) navigator.vibrate(200);
   }
 
-  async function lancar(body) {
+  const ESPERA = 250;          // ms que a tela espera o servidor antes de seguir com a leitura só gravada no aparelho
+  let ultimoPedido = '';       // resposta atrasada de um lançamento antigo não troca o "Desfazer" do mais novo
+
+  // depois(r): o servidor confirmou (na hora ou depois). recusado(): recusou depois que a tela já tinha seguido.
+  async function lancar(body, { rotulo = '', depois, recusado, espera = ESPERA } = {}) {
     body = { client_id: uuid(), operador: nome(), ts: new Date().toISOString(), ...body };
-    try {
-      const r = await api('/api/leituras', { method: 'POST', body, tentativas: 0 });
-      beep(true);
+    ultimoPedido = body.client_id;
+    try { Fila.guarda(body); }
+    catch {
+      // aparelho sem espaço: só segue com a confirmação do servidor
+      let r;
+      try { r = await Fila.enviarLeitura(body); }
+      catch (e) { beep(false); throw Fila.adiavel(e) ? new Error('Não foi possível guardar a leitura no aparelho. Confira o saldo antes de repetir.') : e; }
+      beep(true); depois?.(r);
       return r;
-    } catch (e) {
-      if (e.status) { beep(false); throw e; }
-      lsSet('fila', [...Fila.ler(), body]);
-      Fila.atualiza(); beep(true);
-      return { fila: true, avisos: [] };
     }
+    const tarde = ({ r, erro }) => {
+      if (erro) {
+        beep(false); toast(`Recusado pelo servidor: ${rotulo || body.ean || ''} — ${erro.message}`, 'bad', 8000);
+        recusado?.();
+        return;
+      }
+      if (r.avisos?.length) { beep(false); toast(r.avisos.join(' · '), '', 6000); }
+      if (body.client_id === ultimoPedido) depois?.(r);
+    };
+    const res = await Fila.despacha(body, { espera, tarde, rotulo });
+    if (res?.erro) { Fila.descarta(body); beep(false); throw res.erro; }      // recusa na hora: fica na tela para corrigir
+    Fila.atualiza(); beep(true);
+    if (res) { depois?.(res.r); return res.r; }
+    const u = $('#undo'); if (u) u.hidden = true; ultimo = null;            // o "Desfazer" anterior não se confunde com este, ainda não confirmado
+    return { fila: true, avisos: [] };
+  }
+
+  // Antes de mexer no estoque por fora da fila (desfazer, misturar, validade), o que está no aparelho precisa subir.
+  async function filaEnviada() {
+    await Fila.enviar();
+    if (!Fila.ler().some(x => x.operador === nome())) return true;
+    toast('Ainda há leituras no aparelho. Espere o envio e tente de novo.', 'bad', 4500);
+    return false;
   }
 
   function aoEnter(id, fn) { enter[id] = fn; $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); fn(); } }); }
@@ -94,13 +197,11 @@ const Coletor = (() => {
   // ---------- HTML ----------
   function html() {
     return `<div class="cwrap">
+  <div id="rejeitados" class="rej" role="alert" hidden></div>
   <div class="seg cmodes" role="group" aria-label="Modo do coletor">
     <button data-modo="entrada" aria-pressed="true">Entrada</button><button data-modo="ronda" aria-pressed="false">Ronda</button><button data-modo="auditoria" aria-pressed="false">Auditoria</button>
     <button data-modo="baixa" aria-pressed="false">Baixa</button><button data-modo="busca" aria-pressed="false">Buscar</button>
   </div>
-  <a class="btn folha-link" href="#/folha" style="margin-bottom:12px">${ico('camera')} Importar folha de papel</a>
-  <div class="off-prep"><button class="sm" id="offPrep">${ico('download')} Preparar para o modo avião</button><span class="xs muted" id="offInfo"></span></div>
-
   <section id="m-entrada">
     <div class="seg" style="width:100%;margin-bottom:16px" role="group" aria-label="Tipo de entrada">
       <button id="tReceber" aria-pressed="true" style="flex:1;min-height:40px">Receber (soma)</button>
@@ -108,8 +209,8 @@ const Coletor = (() => {
       <button id="tPreco" aria-pressed="false" style="flex:1;min-height:40px">Só preço</button>
     </div>
     <div class="f-wrap fx"><label class="f" for="end"><span class="step">1</span>Endereço</label>
-      <div id="endChips" aria-label="Escolha o endereço" style="display:grid;gap:10px"></div>
-      <div class="in" style="margin-top:10px"><input id="end" list="listaEnd" autocomplete="off" autocapitalize="characters" placeholder="ou digite / leia a etiqueta: 1-B-3"><button class="cam" data-cam="end" aria-label="Ler etiqueta do endereço">${ico('camera', 24)}</button></div><datalist id="listaEnd"></datalist>
+      <div class="end-box"><div class="in"><input id="end" list="listaEnd" autocomplete="off" autocapitalize="characters" placeholder="digite ou leia: 1-B-3"><button class="cam" data-cam="end" aria-label="Ler etiqueta do endereço">${ico('camera', 24)}</button></div>
+      <details class="end-lista" id="endLista"${matchMedia('(max-width: 900px)').matches ? '' : ' open'}><summary>Escolher na lista</summary><div id="endChips" aria-label="Escolha o endereço" style="display:grid;gap:10px"></div></details></div><datalist id="listaEnd"></datalist>
       <div class="xs muted" id="endDesc" style="margin-top:8px;min-height:18px"></div></div>
     <div class="f-wrap"><label class="f" for="ean"><span class="step">2</span>Código de barras (EAN)</label>
       <div class="in"><input id="ean" inputmode="numeric" autocomplete="off" placeholder="bipe ou use a câmera"><button class="cam" data-cam="ean" aria-label="Ler código pela câmera">${ico('camera', 24)}</button></div></div>
@@ -121,7 +222,7 @@ const Coletor = (() => {
     <div class="f-wrap" id="precoWrap" hidden><label class="f" for="pPreco">Preço de venda <span class="muted" id="pPrecoRot">(este produto ainda não tem preço)</span></label>
       <input id="pPreco" inputmode="decimal" autocomplete="off" placeholder="ex.: 39,90"></div>
     <div class="f-wrap fx"><label class="f" for="lote"><span class="step">3</span>Lote</label><input id="lote" autocomplete="off" autocapitalize="characters"></div>
-    <div class="f-wrap fx"><label class="f" for="val"><span class="step">4</span>Validade (DDMMAA, DD/MM/AAAA ou MM/AA)</label><input id="val" inputmode="numeric" autocomplete="off" placeholder="ex.: 150327"><button type="button" class="sm subtle" id="valIlegivel" style="margin-top:6px;justify-self:start">Não consegui ler a validade</button></div>
+    <div class="f-wrap fx"><label class="f" for="val"><span class="step">4</span>Validade (DDMMAA, DD/MM/AAAA ou MM/AA)</label><input id="val" inputmode="numeric" autocomplete="off" placeholder="ex.: 150327"><button type="button" class="sm" id="valIlegivel" style="margin-top:6px;justify-self:start">Não consegui ler a validade</button></div>
     <div class="prev fx" id="prev" aria-live="polite"></div>
     <div class="f-wrap fx"><label class="f" for="qtd"><span class="step">5</span>Quantidade</label><input id="qtd" inputmode="numeric" autocomplete="off"></div>
     <div id="avisos"></div>
@@ -169,7 +270,9 @@ const Coletor = (() => {
     <div id="sLista"></div>
   </section>
 
-  <div id="rejeitados" class="rej" hidden></div>
+  <a class="btn folha-link" href="#/folha" style="margin:18px 0 12px">${ico('camera')} Importar folha de papel</a>
+  <div class="off-prep"><button class="sm" id="offPrep">${ico('download')} Preparar para o modo avião</button><span class="xs muted" id="offInfo"></span></div>
+
   <div class="undo" id="undo" hidden><span id="undoTxt"></span><button id="undoBtn">Desfazer</button></div>
 </div>`;
   }
@@ -186,6 +289,7 @@ const Coletor = (() => {
   }
 
   function mostraUndo(grupo, txt, loteId = null, tally = null) {
+    if (typeof S !== 'undefined' && !S.admin) return;
     ultimo = grupo; ultimoLote = loteId; ultimoTally = tally;
     if (!grupo) return;
     $('#undoTxt').textContent = txt; $('#undo').hidden = false;
@@ -249,18 +353,30 @@ const Coletor = (() => {
     finally { const b = $('#salvar'); if (b) b.disabled = false; }
   }
 
+  let busca = 0;                // resposta atrasada de um bipe anterior é ignorada
   async function buscaProdutoEntrada() {
     const ean = $('#ean').value.trim();
     if (!ean) return;
+    const n = ++busca, cat = Catalogo.get(ean);
     produtoAtual = null;
     $('#prod').hidden = true; $('#cadRapido').hidden = true; $('#precoWrap').hidden = true;
-    try { produtoAtual = await api('/api/produto/' + encodeURIComponent(ean.replace(/\D/g, ''))); }
-    catch (e) {
-      if (e.status) { toast(e.message, 'bad'); return; }
-      const cat = Catalogo.get(ean);
-      produtoAtual = { offline: true, cadastrado: !!cat || Catalogo.tamanho() === 0, lotes: [], produto: cat ? { nome: cat.nome, preco: cat.preco } : null };
-    }
     const box = $('#prod');
+    // Produto do catálogo do aparelho (com preço): nome na hora, sem esperar a rede. Os lotes chegam depois.
+    const adiantado = tipoEntrada !== 'PRECO' && !!cat?.preco;
+    if (adiantado) {
+      produtoAtual = { offline: true, cadastrado: true, lotes: [], produto: { nome: cat.nome, preco: cat.preco } };
+      box.hidden = false; box.innerHTML = `<b>${esc(cat.nome)}</b><span class="muted small">${brl(cat.preco)} · consultando os lotes…</span>`;
+      $('#lote').focus();
+    }
+    let resposta;
+    try { resposta = await api('/api/produto/' + encodeURIComponent(ean.replace(/\D/g, ''))); }
+    catch (e) {
+      if (n !== busca) return;
+      if (e.status) { toast(e.message, 'bad'); return; }
+      resposta = { offline: true, cadastrado: !!cat || Catalogo.tamanho() === 0, lotes: [], produto: cat ? { nome: cat.nome, preco: cat.preco } : null };
+    }
+    if (n !== busca) return;
+    produtoAtual = resposta;
     if (produtoAtual.offline && !produtoAtual.cadastrado) {
       beep(false);
       $('#cadRapido').hidden = false; $('#cNome').focus();
@@ -278,9 +394,9 @@ const Coletor = (() => {
       box.hidden = false;
       box.innerHTML = `<b>${esc(p.nome)}</b><span class="muted small">${p.preco ? brl(p.preco) : 'sem preço'}${p.marca ? ' · ' + esc(p.marca) : ''}</span>` +
         (produtoAtual.lotes.length ? `<div class="chips">${produtoAtual.lotes.map(l => `<button class="lotechip" data-lote="${esc(l.lote)}" data-val="${l.validade}" data-end="${esc(l.endereco)}">${esc(l.lote)} · ${brData(l.validade)} · ${l.qtd}un · ${esc(l.endereco || 'sem end.')}</button>`).join('')}</div>` : '<span class="muted small">Nenhum lote em estoque.</span>');
-      if (mostraPrecoCampo(p) && (tipoEntrada === 'PRECO' || !p.preco)) { $('#pPreco').focus(); return; }
+      if (mostraPrecoCampo(p) && !adiantado && (tipoEntrada === 'PRECO' || !p.preco)) { $('#pPreco').focus(); return; }
     }
-    $('#lote').focus();
+    if (!adiantado) $('#lote').focus();             // quem já foi para o lote pode estar digitando a validade
   }
 
   function previaValidade() {
@@ -297,13 +413,14 @@ const Coletor = (() => {
 
   async function salvarEntrada() {
     if (tipoEntrada === 'PRECO') return salvarPreco();
+    if ($('#salvar').disabled) return;               // Enter duplo do leitor não grava a mesma entrada duas vezes
     const ean = $('#ean').value.replace(/\D/g, ''), endereco = $('#end').value.trim().toUpperCase();
     const validade = previaValidade(), qtd = $('#qtd').value.trim(), ilegivel = $('#valIlegivel').getAttribute('aria-pressed') === 'true' && tipoEntrada === 'RECEBIMENTO' && !$('#val').value.trim();
     if (!parseEndereco(endereco).valido) { toast('Endereço fora do padrão (ex.: 1-B-3)', 'bad'); beep(false); return $('#end').focus(); }
     if (!ean) { toast('Bipe o produto', 'bad'); beep(false); return $('#ean').focus(); }
     if (!validade && !ilegivel) { toast('Validade inválida. Se não der para ler, toque em “Não consegui ler a validade”.', 'bad', 4500); beep(false); return $('#val').focus(); }
-    if (!/^\d+$/.test(qtd) || (tipoEntrada === 'RECEBIMENTO' && +qtd < 1)) { toast('Quantidade inválida', 'bad'); beep(false); return $('#qtd').focus(); }
-    const body = { tipo: tipoEntrada, ean, lote: $('#lote').value, validade, endereco, qtd: +qtd };
+    if (!/^\d{1,5}$/.test(qtd) || (tipoEntrada === 'RECEBIMENTO' && +qtd < 1)) { toast(qtd.length > 5 ? 'Quantidade grande demais. Você bipou o código neste campo?' : 'Quantidade inválida', 'bad', 4500); beep(false); return $('#qtd').focus(); }
+    const body = comLayout({ tipo: tipoEntrada, ean, lote: $('#lote').value, validade, endereco, qtd: +qtd }, produtoAtual?.layout || lsGet('layoutCfg', ''));
     if (ilegivel) body.validade_confirmar = true;           // entra com a validade mais curta conhecida e fica "a confirmar"
     if (produtoAtual && !produtoAtual.cadastrado) {
       if (!$('#cNome').value.trim()) { toast('Informe o nome do produto novo', 'bad'); beep(false); return $('#cNome').focus(); }
@@ -317,17 +434,22 @@ const Coletor = (() => {
     }
     $('#salvar').disabled = true;
     try {
-      const r = await lancar(body);
-      const nomeProd = produtoAtual?.produto?.nome || body.nome || ean;
-      $('#avisos').innerHTML = (r.avisos || []).map(a => `<div class="aviso">${ico('alert')}<span>${esc(a)}</span></div>`).join('');
+      const nomeProd = produtoAtual?.produto?.nome || body.nome || ean, recebe = tipoEntrada === 'RECEBIMENTO';
+      busca++;
+      $('#avisos').innerHTML = '';
+      const depois = r => {
+        const box = $('#avisos'); if (box) box.innerHTML = (r.avisos || []).map(a => `<div class="aviso">${ico('alert')}<span>${esc(a)}</span></div>`).join('');
+        if (r.grupo && $('#undo')) mostraUndo(r.grupo, `${recebe ? 'Recebido' : 'Contado'}: ${qtd} × ${nomeProd}`);
+      };
+      const r = await lancar(body, { rotulo: `${qtd} × ${nomeProd}`, depois });
       if (r.avisos?.length) beep(false);
-      toast(r.fila ? 'Guardado — será enviado quando a rede voltar' : `${tipoEntrada === 'RECEBIMENTO' ? '+' : '='}${qtd} ${nomeProd}`, r.fila ? '' : 'ok', 2500);
-      if (r.grupo) mostraUndo(r.grupo, `${tipoEntrada === 'RECEBIMENTO' ? 'Recebido' : 'Contado'}: ${qtd} × ${nomeProd}`);
+      const feito = `${recebe ? '+' : '='}${qtd} ${nomeProd}`;
+      toast(r.fila ? feito + ' · salvo no aparelho, aguardando o servidor' : feito, r.fila ? '' : 'ok', 2500);
       ['ean', 'lote', 'val', 'qtd', 'cNome', 'cPreco', 'pPreco'].forEach(id => { $('#' + id).value = ''; });
       $('#valIlegivel').setAttribute('aria-pressed', 'false');
       $('#prev').textContent = ''; $('#prod').hidden = true; $('#cadRapido').hidden = true; $('#precoWrap').hidden = true; produtoAtual = null;
       $('#ean').focus();
-      carregaEnderecos();
+      if (![...$('#listaEnd').options].some(o => o.value === endereco)) carregaEnderecos();     // só busca de novo se o endereço é novo
     } catch (e) { toast(e.message, 'bad', 5000); }
     finally { const b = $('#salvar'); if (b) b.disabled = false; }
   }
@@ -438,7 +560,7 @@ const Coletor = (() => {
         <span class="achips">${t.feito ? '<span class="rc ok">conferido</span>' : chipsEnd(t)}</span>
         <span class="ach">${t.feito ? ico('check') : ico('chevron')}</span></button>`;
     }).join('');
-    box.innerHTML = `<div class="rd-head"><b>${feitos} de ${turno.n} endereços</b><span class="muted small">cobre ${turno.cobertura.toLocaleString('pt-BR')}% do valor em risco${turno.minhas ? ' das suas gôndolas' : ''}</span></div>
+    box.innerHTML = `<div class="rd-head"><b>${feitos} de ${turno.n} endereços</b><span class="muted small">cobre ${turno.cobertura.toLocaleString('pt-BR')}% da exposição estimada${turno.minhas ? ' das suas gôndolas' : ''}</span></div>
       <div class="prog"><i style="width:${turno.n ? feitos / turno.n * 100 : 0}%"></i></div>
       ${turno.semEnd ? `<div class="callout warn" style="margin-bottom:10px">${ico('alert')}<div><b>${turno.semEnd} lote${turno.semEnd > 1 ? 's' : ''} sem endereço.</b> Eles não aparecem no mapa: ache onde estão e lance o endereço.</div></div>` : ''}
       ${cartoes}
@@ -494,7 +616,9 @@ const Coletor = (() => {
         toast('Sem conexão: usando os dados guardados deste endereço', '', 3000);
       }
       if (!manter || rondaEnd !== r.endereco) { rondaFeitos = new Set(); bipados = new Set(); }
-      rondaEnd = r.endereco; rondaItens = r.itens;
+      // contagem que ainda está na fila deste aparelho vale na tela (o servidor pode não ter recebido)
+      for (const p of Fila.ler()) if (p.tipo === 'CONTAGEM') { const it = r.itens.find(i => i.id === p.lote_id); if (it) { it.qtd = p.qtd; rondaFeitos.add(it.id); } }
+      rondaEnd = r.endereco; rondaLayout = r.layout || ''; rondaItens = r.itens.filter(i => i.qtd !== 0);
       $('#rEnd').value = rondaEnd;
       const pos = emTurno >= 0 ? `<b>Endereço ${emTurno + 1} de ${turno.n}</b> · ` : '';
       $('#rInfo').innerHTML = pos + (descEndereco(rondaEnd) ? esc(descEndereco(rondaEnd)) + ' · ' : '') + (r.ultima_contagem ? `última contagem ${brDataHora(r.ultima_contagem)}` : 'nunca contado')
@@ -508,20 +632,14 @@ const Coletor = (() => {
     } catch (e) { toast(e.status ? e.message : 'Sem conexão para carregar a ronda', 'bad'); }
   }
 
-  function desenhaRonda() {
-    const feitos = rondaItens.filter(i => rondaFeitos.has(i.id)).length;
-    $('#rProg').firstElementChild.style.width = rondaItens.length ? (feitos / rondaItens.length * 100) + '%' : '100%';
-    $('#rConta').textContent = `${feitos} de ${rondaItens.length} conferidos`;
-    const tudo = rondaItens.every(i => rondaFeitos.has(i.id));
-    const cc = $('#rConcluir'); if (cc) cc.classList.toggle('primary', tudo);
-    $('#rLista').innerHTML = (rondaItens.length ? '' : '<p class="muted" style="margin-bottom:12px">Nada neste endereço (ou tudo já foi retirado). Use “＋ Item” para incluir o que encontrar.</p>') +
-      rondaItens.map((i, k) => {
+  // um cartão da ronda; k = posição na primeira montagem (animação em escada), null = troca de um cartão só
+  function cartao(i, k) {
         const feito = rondaFeitos.has(i.id), venc = i.dias <= 0, precisaBip = !venc && exigeBip(i) && !bipados.has(i.id);
         const faixa = venc ? '<div class="etq venc">Vencido: retirar da prateleira e mandar para RMA (CD)</div>'
           : i.etiquetar ? `<div class="etq">${ico('tag')}<span>Etiquetar ${i.desconto}% e levar para a frente</span><button class="sm primary" data-r="etq" data-id="${i.id}">Etiquetei</button></div>`
           : i.etiquetado ? `<div class="etq ok">${ico('check')}<span>Etiquetado ${i.desconto}%</span></div>` : '';
         return `
-      <div class="citem ${feito ? 'feito' : ''}" id="ri-${i.id}" style="animation-delay:${Math.min(k, 8) * 40}ms">
+      <div class="citem ${feito ? 'feito' : ''} ${k === null ? 'fixo' : ''}" id="ri-${i.id}" ${k === null ? '' : `style="animation-delay:${Math.min(k, 8) * 40}ms"`}>
         <div><div class="pname">${esc(i.nome || i.ean)}</div><div class="muted small">lote ${esc(i.lote)} · ${esc(i.ean)}${i.desconto ? ` · oferta ${i.desconto}%` : ''}${i.misto ? ` · <b style="color:var(--warn)">misturado com lote mais antigo: vale ${brData(i.validade_efetiva)}</b>` : ''}${i.a_confirmar ? ' · <b style="color:var(--warn)">validade a confirmar</b>' : ''}</div>${i.preco == null ? `<button class="sm subtle" data-r="preco" data-id="${i.id}" style="margin:4px 0 0 -10px">＋ Informar preço</button>` : `<div class="xs muted">${brl(i.preco)}</div>`}</div>
         <div style="text-align:right">${pill(i.status, i.cor)}<div class="small" style="margin-top:3px">${brData(i.misto ? i.validade_efetiva : i.validade)}</div></div>
         ${faixa}
@@ -536,21 +654,64 @@ const Coletor = (() => {
         </div>
         ${precisaBip && !feito ? `<button class="sm subtle" data-r="semcod" data-id="${i.id}" style="justify-self:start;grid-column:1/-1">Código ilegível ou sem etiqueta</button>` : ''}
       </div>`;
-      }).join('');
   }
 
-  async function registra(it, qtd, motivo, tally) {
-    const r = await lancar({ tipo: 'CONTAGEM', lote_id: it.id, qtd, motivo });
+  function progressoRonda() {
+    const feitos = rondaItens.filter(i => rondaFeitos.has(i.id)).length;
+    $('#rProg').firstElementChild.style.width = rondaItens.length ? (feitos / rondaItens.length * 100) + '%' : '100%';
+    $('#rConta').textContent = `${feitos} de ${rondaItens.length} conferidos`;
+    const tudo = rondaItens.every(i => rondaFeitos.has(i.id));
+    const cc = $('#rConcluir'); if (cc) cc.classList.toggle('primary', tudo);
+  }
+
+  function desenhaRonda() {
+    progressoRonda();
+    $('#rLista').classList.toggle('longa', rondaItens.length > 30);
+    $('#rLista').innerHTML = (rondaItens.length ? '' : '<p class="muted" style="margin-bottom:12px">Nada neste endereço (ou tudo já foi retirado). Use “＋ Item” para incluir o que encontrar.</p>') +
+      rondaItens.map(cartao).join('');
+  }
+
+  // Troca só o cartão que mudou (e os do mesmo produto, por causa do "Completei outra caixa"): redesenhar 200 itens trava o coletor.
+  function atualizaCartao(it) {
+    if (!rondaItens.length) return desenhaRonda();
+    const atual = rondaItens.find(x => x.id === it.id);          // o endereço pode ter sido recarregado nesse meio tempo
+    if (!atual) $('#ri-' + it.id)?.remove();
+    for (const x of atual ? [atual] : rondaItens.filter(x => x.ean === it.ean)) { const el = $('#ri-' + x.id); if (el) el.outerHTML = cartao(x, null); }
+    progressoRonda();
+  }
+
+  // o servidor recusou depois que a tela já tinha marcado: desmarca e recarrega o que vale
+  function voltaAtras(end, loteId, tally) {
+    if (turno && !turno.fim) {
+      if (turno.tally[tally] > 0) turno.tally[tally]--;
+      turno.itens.filter(i => i.e === end).forEach(i => { i.feito = false; });
+      salvaTurno();
+    }
+    if (rondaEnd === end) rondaFeitos.delete(loteId);
+    if (modo !== 'ronda' || !$('#rCorpo')) return;
+    if (!$('#rCorpo').hidden && rondaEnd === end) carregaRonda(end, true);
+    else if (!$('#rDia').hidden) desenhaDia();
+  }
+
+  // opcoes.lote: confirmação em lote, não espera o servidor nem redesenha (quem chamou redesenha no fim)
+  async function registra(it, qtd, motivo, tally, { lote = false, layout = rondaLayout } = {}) {
+    const end = rondaEnd;
+    await lancar(comLayout({ tipo: 'CONTAGEM', lote_id: it.id, qtd, motivo }, layout), {
+      rotulo: `${qtd} × ${it.nome || it.ean} em ${end}`, espera: lote ? 0 : ESPERA,
+      depois: r => { if (r.grupo && $('#undo')) mostraUndo(r.grupo, `${motivo.replace('Ronda: ', '')}: ${qtd} × ${it.nome}`, it.id, tally); },
+      recusado: () => voltaAtras(end, it.id, tally),
+    });
+    if (rondaEnd !== end) return;
     rondaFeitos.add(it.id); it.qtd = qtd; conta(tally);
-    if (r.grupo) mostraUndo(r.grupo, `${motivo.replace('Ronda: ', '')}: ${qtd} × ${it.nome}`, it.id, tally);
+    const atual = rondaItens.find(x => x.id === it.id); if (atual) atual.qtd = qtd;
     if (qtd === 0) rondaItens = rondaItens.filter(x => x.id !== it.id);
-    desenhaRonda();
+    if (!lote) atualizaCartao(it);
   }
 
   async function acaoRonda(b) {
     const it = rondaItens.find(i => i.id === +b.dataset.id);
     if (!it) return;
-    const a = b.dataset.r;
+    const a = b.dataset.r, layout = rondaLayout;   // guardado agora: um diálogo aberto não troca a versão da lista tocada
     if (a === 'ok') return registra(it, it.qtd, 'Ronda: confere', 'conf');
     if (a === 'preco') {
       const d = await dialogo({ titulo: 'Preço de venda', sub: it.nome || it.ean, campos: [{ id: 'p', label: 'Preço (R$)', valor: '', inputmode: 'decimal' }] });
@@ -569,6 +730,7 @@ const Coletor = (() => {
         campos: [{ id: 'q', label: 'Quantas unidades passaram', valor: it.qtd, inputmode: 'numeric' }, { id: 'd', label: 'Para qual lote', tipo: 'select', opcoes: outros.map(rot) }] });
       if (!d || !/^\d+$/.test(d.q.trim()) || +d.q < 1 || +d.q > it.qtd) { if (d) toast('Quantidade inválida', 'bad'); return; }
       const alvo = outros[Math.max(0, outros.map(rot).indexOf(d.d))];
+      if (!(await filaEnviada())) return;
       try {
         const r = await api('/api/lotes/misturar', { method: 'POST', body: { origem_id: it.id, destino_id: alvo.id, qtd: +d.q } });
         it.qtd -= +d.q; alvo.qtd += +d.q;
@@ -582,6 +744,7 @@ const Coletor = (() => {
       const d = await dialogo({ titulo: 'Confirmar validade', sub: `${it.nome} · lote ${it.lote}`, campos: [{ id: 'v', label: 'Validade (DDMMAA, DD/MM/AAAA ou MM/AA)', valor: '', inputmode: 'numeric' }] });
       if (!d) return;
       const iso = parseData(d.v.trim()); if (!iso) { toast('Data inválida', 'bad'); return; }
+      if (!(await filaEnviada())) return;
       try {
         await api('/api/lotes/' + it.id + '/confirmar-validade', { method: 'POST', body: { validade: iso } });
         toast('Validade confirmada', 'ok', 2500);
@@ -593,37 +756,43 @@ const Coletor = (() => {
       if (!v) return;
       if (kEan(v) !== kEan(it.ean)) { beep(false); toast('Esse código não é deste produto', 'bad', 3500); return; }
       bipados.add(it.id);
-      return registra(it, it.qtd, 'Ronda: confere', 'conf');
+      return registra(it, it.qtd, 'Ronda: confere', 'conf', { layout });
     }
     if (a === 'semcod') {
       if (!confirm('Confirmar sem ler o código? Isso fica registrado.')) return;
       bipados.add(it.id);
       conta('semBip');
-      return registra(it, it.qtd, 'Ronda: confere (sem bipar)', 'conf');
+      return registra(it, it.qtd, 'Ronda: confere (sem bipar)', 'conf', { layout });
     }
     if (a === 'fix') {
       const d = await dialogo({ titulo: 'Quantidade contada', sub: `${it.nome} · lote ${it.lote} (sistema: ${it.qtd})`, campos: [{ id: 'q', label: 'Quantidade real', valor: it.qtd, inputmode: 'numeric' }] });
       if (!d || !/^\d+$/.test(d.q.trim())) return;
-      return registra(it, +d.q, 'Ronda: corrigido', 'fix');
+      return registra(it, +d.q, 'Ronda: corrigido', 'fix', { layout });
     }
     if (a === 'zero') {
       if (!confirm(`Confirma que NÃO há mais "${it.nome}" (lote ${it.lote}) aqui?`)) return;
-      return registra(it, 0, 'Ronda: não encontrado', 'zero');
+      return registra(it, 0, 'Ronda: não encontrado', 'zero', { layout });
     }
     if (a === 'ret') {
       const causa = await Causa.escolherCausa({ titulo: `Retirar ${it.qtd} un. para o RMA`, sub: `${it.nome} · lote ${it.lote} (vencido). Por que perdemos este item?` });
       if (!causa) return;
-      const r = await lancar({ tipo: 'BAIXA', lote_id: it.id, qtd: it.qtd, motivo: 'RMA', causa });
+      const end = rondaEnd;
+      await lancar(comLayout({ tipo: 'BAIXA', lote_id: it.id, qtd: it.qtd, motivo: 'RMA', causa }, layout), {
+        rotulo: `retirada de ${it.qtd} × ${it.nome} em ${end}`, recusado: () => voltaAtras(end, it.id, 'ret'),
+        depois: r => { if (r.grupo && $('#undo')) mostraUndo(r.grupo, `Retirado: ${it.qtd} × ${it.nome}`, it.id, 'ret'); },
+      });
       conta('ret');
-      if (r.grupo) mostraUndo(r.grupo, `Retirado: ${it.qtd} × ${it.nome}`, it.id, 'ret');
       rondaItens = rondaItens.filter(x => x.id !== it.id);
-      return desenhaRonda();
+      return atualizaCartao(it);
     }
     if (a === 'etq') {
-      const r = await lancar({ tipo: 'ETIQUETA', lote_id: it.id, desconto: it.desconto });
+      const end = rondaEnd;
+      await lancar(comLayout({ tipo: 'ETIQUETA', lote_id: it.id, desconto: it.desconto }, layout), {
+        rotulo: `etiqueta de ${it.nome} em ${end}`, recusado: () => voltaAtras(end, it.id, 'etq'),
+        depois: r => { if (r.grupo && $('#undo')) mostraUndo(r.grupo, `Etiquetado ${it.desconto}%: ${it.nome}`, null, 'etq'); },
+      });
       it.etiquetado = true; it.etiquetar = false; conta('etq');
-      if (r.grupo) mostraUndo(r.grupo, `Etiquetado ${it.desconto}%: ${it.nome}`, null, 'etq');
-      return desenhaRonda();
+      return atualizaCartao(it);
     }
     if (a === 'mov') {
       const d = await dialogo({ titulo: 'Mover de endereço', sub: `${it.nome} · lote ${it.lote} (aqui: ${it.qtd})`, campos: [
@@ -633,18 +802,21 @@ const Coletor = (() => {
       const q = d.q.trim(), dest = d.dest.trim().toUpperCase();
       if (!/^\d+$/.test(q) || +q < 1 || +q > it.qtd) { toast('Quantidade inválida', 'bad'); return; }
       if (!parseEndereco(dest).valido) { toast('Destino fora do padrão (ex.: 7-B-2)', 'bad'); return; }
-      const r = await lancar({ tipo: 'TRANSFERENCIA', lote_id: it.id, qtd: +q, endereco_destino: dest });
+      const end = rondaEnd;
+      await lancar(comLayout({ tipo: 'TRANSFERENCIA', lote_id: it.id, qtd: +q, endereco_destino: dest }, layout), {
+        rotulo: `mudança de ${q} × ${it.nome} para ${dest}`, recusado: () => voltaAtras(end, it.id, 'mov'),
+        depois: r => { if (r.grupo && $('#undo')) mostraUndo(r.grupo, `Movido: ${q} × ${it.nome} → ${dest}`, null, 'mov'); },
+      });
       conta('mov');
-      if (r.grupo) mostraUndo(r.grupo, `Movido: ${q} × ${it.nome} → ${dest}`, null, 'mov');
       if (+q === it.qtd) rondaItens = rondaItens.filter(x => x.id !== it.id); else it.qtd -= +q;
-      return desenhaRonda();
+      return atualizaCartao(it);
     }
   }
 
   // ---------- ligação dos eventos ----------
   function ligar() {
     CFG = null;
-    api('/api/config').then(x => { CFG = x; VALMIN = x.validade_minima || 0; setAreas(x.areas); atualizaEnd(); }).catch(() => {});
+    api('/api/config').then(x => { lsSet('layoutCfg', x.layout || ''); CFG = x; VALMIN = x.validade_minima || 0; setAreas(x.areas); atualizaEnd(); }).catch(() => {});
     api('/api/gondolas').then(x => { GONDS = [...new Set([...GONDS, ...Object.keys(x || {}).map(Number)])]; atualizaEnd(); }).catch(() => {});
     $$('.cmodes button').forEach(b => b.addEventListener('click', () => setModo(b.dataset.modo)));
     const offInfo = () => { const p = Offline.pronto(); $('#offInfo').textContent = p ? `Pronto em ${new Date(p.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${int(p.catalogo)} produtos${p.ronda ? ' · ' + p.ronda + ' endereços da ronda' : ''}` : 'Baixa os produtos e a ronda de hoje para usar sem internet'; };
@@ -669,7 +841,7 @@ const Coletor = (() => {
 
     // desfazer e recusados
     $('#undoBtn').addEventListener('click', async () => {
-      if (!ultimo) return;
+      if (!ultimo || !(await filaEnviada()) || !ultimo) return;
       try {
         await api('/api/desfazer', { method: 'POST', body: { grupo: ultimo } });
         toast('Desfeito', 'ok'); $('#undo').hidden = true; ultimo = null;
@@ -679,7 +851,11 @@ const Coletor = (() => {
       }
       catch (e) { toast(e.message, 'bad', 5000); }
     });
-    $('#rejeitados').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (!b) return; const r = Fila.rejeitados(); r.splice(+b.dataset.i, 1); lsSet('rejeitados', r); Fila.atualiza(); });
+    $('#rejeitados').addEventListener('click', e => {
+      const b = e.target.closest('button[data-refaz], button[data-descarta]'); if (!b) return;
+      const r = Fila.rejeitados().find(x => x.body.client_id === (b.dataset.refaz || b.dataset.descarta));   // pelo código: outra aba pode ter mudado a lista
+      if (r) (b.dataset.refaz ? Fila.refaz : Fila.descarta)(r.body);
+    });
 
     // entrada
     $('#endChips').addEventListener('click', e => {
@@ -748,9 +924,9 @@ const Coletor = (() => {
       if (!alvo.length) { toast(fica ? 'Os itens que sobraram precisam ser conferidos um a um' : 'Tudo já foi conferido', fica ? 'bad' : 'ok', 3500); return; }
       if (!confirm('Confirmar que as quantidades de ' + alvo.length + ' ' + (alvo.length === 1 ? 'item batem' : 'itens batem') + ' com a prateleira?' + (fica ? '\n' + fica + ' ' + (fica === 1 ? 'item fica' : 'itens ficam') + ' para conferir um a um (vencido, vence em até 30 dias ou fora do padrão).' : ''))) return;
       $('#rTodos').disabled = true;
-      try { for (const it of alvo) await registra(it, it.qtd, 'Ronda: confere', 'conf'); toast(alvo.length + ' conferidos', 'ok', 2500); }
+      try { for (const it of alvo) await registra(it, it.qtd, 'Ronda: confere', 'conf', { lote: true }); toast(alvo.length + ' conferidos', 'ok', 2500); }
       catch (e) { toast(e.message, 'bad', 5000); }
-      finally { const b = $('#rTodos'); if (b) b.disabled = false; }
+      finally { desenhaRonda(); const b = $('#rTodos'); if (b) b.disabled = false; }
     });
     $('#rConcluir').addEventListener('click', () => {
       const falta = rondaItens.filter(i => !rondaFeitos.has(i.id)).length;
@@ -775,8 +951,10 @@ const Coletor = (() => {
       const alvo = rondaItens.find(i => kEan(i.ean) === kEan(v) && !rondaFeitos.has(i.id)) || rondaItens.find(i => kEan(i.ean) === kEan(v));
       if (!alvo) { beep(false); toast('Este produto não estava na lista do endereço. Use “＋ Item que não estava na lista”.', 'bad', 4500); return; }
       beep(true);
-      const el = $('#ri-' + alvo.id); el.classList.add('destaque'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      setTimeout(() => el.classList.remove('destaque'), 2500);
+      const el = $('#ri-' + alvo.id), longa = $('#rLista').classList.contains('longa');
+      el.classList.add('destaque'); el.scrollIntoView({ block: 'center', behavior: longa ? 'auto' : 'smooth' });
+      if (longa) requestAnimationFrame(() => el.scrollIntoView({ block: 'center' }));         // a altura dos itens fora da tela é estimada
+      setTimeout(() => $('#ri-' + alvo.id)?.classList.remove('destaque'), 2500);
       if (exigeBip(alvo) && !rondaFeitos.has(alvo.id) && alvo.dias > 0) {      // ler o código é a confirmação dos itens que vencem logo
         bipados.add(alvo.id);
         registra(alvo, alvo.qtd, 'Ronda: confere', 'conf').catch(er => toast(er.message || 'Não consegui registrar', 'bad', 5000));
@@ -791,7 +969,7 @@ const Coletor = (() => {
       try {
         const r = await api('/api/produto/' + ean);
         if (!r.cadastrado) { beep(false); $('#bLista').innerHTML = '<p style="color:var(--bad)">EAN não cadastrado.</p>'; return; }
-        window.__baixaLotes = r.lotes;
+        window.__baixaLotes = r.lotes; baixaLayout = r.layout || '';
         $('#bLista').innerHTML = `<div class="prod"><b>${esc(r.produto.nome)}</b></div>` + (r.lotes.length ? r.lotes.map(l => `
           <div class="citem"><div><div class="pname">lote ${esc(l.lote)}</div><div class="muted small">${addr(l.endereco, l.endereco_ok)} · ${l.qtd} un.</div></div>
           <div style="text-align:right">${pill(l.status, l.cor)}<div class="small" style="margin-top:3px">${brData(l.validade)}</div></div>
@@ -802,14 +980,16 @@ const Coletor = (() => {
     $('#bLista').addEventListener('click', async e => {
       const b = e.target.closest('button[data-b]');
       if (!b) return;
-      const l = window.__baixaLotes.find(x => x.id === +b.dataset.b);
+      const l = window.__baixaLotes.find(x => x.id === +b.dataset.b), layout = baixaLayout || lsGet('layoutCfg', '');
       CFG = CFG || await api('/api/config').catch(() => ({ motivos_baixa: ['Venda', 'Liquidação', 'RMA', 'Avaria', 'Furto', 'Retirada Preventiva', 'Doação', 'Outro'] }));
       const d = await Causa.dialogoBaixa({ sub: `lote ${l.lote} · saldo ${l.qtd}`, saldo: l.qtd, motivos: CFG.motivos_baixa, vencido: l.dias <= 0 });
       if (!d) return;
       try {
-        const r = await lancar({ tipo: 'BAIXA', lote_id: l.id, qtd: d.qtd, motivo: d.motivo, causa: d.causa });
-        if (r.grupo) mostraUndo(r.grupo, `Baixa: ${d.qtd} × lote ${l.lote} (${d.motivo})`);
-        toast('Baixa registrada', 'ok', 2000);
+        const r = await lancar(comLayout({ tipo: 'BAIXA', lote_id: l.id, qtd: d.qtd, motivo: d.motivo, causa: d.causa }, layout), {
+          rotulo: `baixa de ${d.qtd} × lote ${l.lote}`,
+          depois: x => { if (x.grupo && $('#undo')) mostraUndo(x.grupo, `Baixa: ${d.qtd} × lote ${l.lote} (${d.motivo})`); },
+        });
+        toast(r.fila ? 'Baixa salva no aparelho, aguardando o servidor' : 'Baixa registrada', r.fila ? '' : 'ok', 2500);
         $('#bEan').value = ''; $('#bLista').innerHTML = ''; $('#bEan').focus();
       } catch (er) { toast(er.message, 'bad', 5000); }
     });

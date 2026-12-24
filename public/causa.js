@@ -15,6 +15,7 @@ const Causa = (() => {
     dlg.innerHTML = `<form method="dialog" id="dbForm" novalidate>
       <h2 id="dbTitulo" style="font-size:20px"></h2>
       <p class="muted small" id="dbSub" style="margin-top:4px;margin-bottom:16px"></p>
+      <div id="dbCodigoBox" class="field" hidden><label class="f" for="dbCodigo">Digite o lote da embalagem</label><input id="dbCodigo" autocomplete="off"></div>
       <div id="dbQtdBox" class="field"><label class="f" for="dbQtd">Quantidade</label><input id="dbQtd" type="number" min="1" inputmode="numeric" autocomplete="off"></div>
       <div class="field"><label class="f" for="dbMotivo">Motivo</label><select id="dbMotivo"></select></div>
       <div class="field" id="dbCausaBox" hidden><label class="f" id="dbCausaLbl">Causa da perda (obrigatória)</label>
@@ -41,12 +42,14 @@ const Causa = (() => {
 
   // Baixa com causa. Devolve { qtd, motivo, causa } ou null se cancelou.
   // opcoes: { titulo, sub, saldo, motivos, vencido }
-  function dialogoBaixa({ titulo = 'Dar baixa', sub = '', saldo = 1, motivos = MOTIVOS_PADRAO, vencido = false, semQtd = false } = {}) {
+  function dialogoBaixa({ titulo = 'Dar baixa', sub = '', saldo = 1, motivos = MOTIVOS_PADRAO, vencido = false, semQtd = false, confirmarLote = null } = {}) {
     return new Promise(resolve => {
       const dlg = criaDialogo();
       const lista = vencido ? ['RMA', ...motivos.filter(x => x !== 'RMA')] : motivos;
       $('#dbTitulo').textContent = titulo; $('#dbSub').textContent = sub;
-      $('#dbQtd').value = saldo;
+      $('#dbCodigoBox').hidden = !confirmarLote;
+      $('#dbCodigo').value = '';
+      $('#dbQtd').value = confirmarLote ? '' : saldo;
       $('#dbQtdBox').hidden = !!semQtd;                    // baixa em lote: sempre o saldo inteiro de cada lote
       $('#dbMotivo').innerHTML = lista.map(o => `<option>${esc(o)}</option>`).join('');
       const erro = $('#dbErro'), box = $('#dbCausaBox');
@@ -61,12 +64,15 @@ const Causa = (() => {
         e.preventDefault();
         const q = semQtd ? '1' : $('#dbQtd').value.trim();
         if (!/^\d+$/.test(q) || +q < 1) { mostraErro('Informe a quantidade (1 ou mais).'); return; }
+        const codigo = $('#dbCodigo').value.trim().toUpperCase();
+        if (confirmarLote && codigo !== confirmarLote) { mostraErro('O lote da embalagem não corresponde ao selecionado.'); return; }
+        if (confirmarLote && +q > saldo) { mostraErro('Quantidade maior que o saldo.'); return; }
         const motivo = $('#dbMotivo').value;
         if (exige(motivo) && !ch.get()) { mostraErro('Escolha a causa da perda para registrar a baixa.'); box.scrollIntoView({ block: 'nearest' }); return; }
-        fim({ qtd: +q, motivo, causa: exige(motivo) ? ch.get() : null });
+        fim({ ...(confirmarLote ? { codigo } : {}), qtd: +q, motivo, causa: exige(motivo) ? ch.get() : null });
       };
       dlg.showModal();
-      if (semQtd) $('#dbMotivo').focus(); else { $('#dbQtd').focus(); $('#dbQtd').select(); }
+      if (confirmarLote) $('#dbCodigo').focus(); else if (semQtd) $('#dbMotivo').focus(); else { $('#dbQtd').focus(); $('#dbQtd').select(); }
     });
   }
 

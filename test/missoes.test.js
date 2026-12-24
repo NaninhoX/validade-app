@@ -1,0 +1,48 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const M=require('../lib/missoes'), S=require('../lib/service'), U=require('../lib/util');
+test('missões distinguem operador, prova de retirada parcial, conclusão e estorno',async t=>{
+  const db=await require('../lib/db').open({dir:'memory://'});
+  t.after(()=>db.close());
+  await db.run("INSERT INTO usuarios(nome,ativo,criado_em) VALUES('ANA',1,'2026-01-01')");
+  const base={ean:'7891000000017',nome:'Bola',preco:12,qtd:10,endereco:'1-A-1',operador:'ANA',tipo:'RECEBIMENTO'};
+  const data=n=>U.hojeISO(new Date(Date.now()+86400000*n));
+  const {lote:b}=await S.leitura(db,{...base,lote:'B',validade:data(4)});
+  const {lote:a}=await S.leitura(db,{...base,lote:'A',validade:data(-3)});
+  const {itens,dia}=await M.listar(db,true);
+  assert.deepEqual(itens.map(i=>i.lote),['A','B']);
+  const d={id:itens[0].id,dia,nome:'ANA',anterior:''};
+  await assert.rejects(M.atribuir(db,{...d,nome:'inativo'},'GESTOR'),/indisponível/);
+  await M.atribuir(db,d,'GESTOR');
+  await assert.rejects(M.atribuir(db,d,'GESTOR'),/mudou/);
+  const atual=async nome=>(await M.listar(db,false)).itens.find(i=>i.lote===nome);
+  assert.equal((await atual('A')).responsavel,'ANA');
+  assert.equal((await atual('A')).qtd,10);
+  await S.leitura(db,{tipo:'CONTAGEM',lote_id:b.id,qtd:10,motivo:'Validade: conferido',operador:'ANA'});
+  assert.equal((await atual('B')).estado,'Concluída');
+  const ret={tipo:'BAIXA',motivo:'RMA',causa:'Giro baixo',lote_id:a.id,operador:'BIA'};
+  await S.leitura(db,{...ret,qtd:6});
+  const r=await atual('A');
+  assert.deepEqual([r.estado,r.qtd,r.unidades,r.prova.por,r.responsavel],['Parcial',4,6,'BIA','ANA']);
+  const fim=await S.leitura(db,{...ret,qtd:4});
+  assert.equal((await atual('A')).estado,'Concluída');
+  await S.desfazer(db,fim.grupo);
+  assert.equal((await atual('A')).estado,'Parcial');
+});
+
+test('valida horário, conflito de reenvio, autoria e bloqueio de estorno incompleto',async t=>{
+  const db=await require('../lib/db').open({url:'',dir:'memory://'});
+  t.after(()=>db.close());
+  const b={tipo:'RECEBIMENTO',ean:'7891000000017',nome:'BOLA',lote:'A',preco:20,endereco:'1-A-1',operador:'BIA',qtd:10,validade:U.hojeISO(),client_id:'rep'};
+  const {lote:l}=await S.leitura(db,b);
+  await assert.rejects(S.leitura(db,{...b,qtd:30}),/Identificador/);
+  await assert.rejects(S.leitura(db,{...b,tipo:'CONTAGEM',ts:'2099-01-01',client_id:'futuro'}),/Relógio/);
+  const a=await S.leitura(db,{...b,lote:'B',validade:null,validade_confirmar:true,client_id:'outro'});
+  const r=await S.confirmarValidade(db,{lote_id:a.lote.id,validade:b.validade,operador:'ANA'});
+  await assert.rejects(S.desfazer(db,r.grupo,'BIA'),/validade/);
+  const ret=await S.leitura(db,{tipo:'BAIXA',lote_id:l.id,operador:'BIA',qtd:2,motivo:'RMA',causa:'Giro baixo'});
+  await S.desfazer(db,ret.grupo,'ANA');
+  await assert.rejects(S.desfazer(db,ret.grupo,'ANA'),/nada/);
+  const e=await db.get('SELECT * FROM eventos WHERE grupo=?',[ret.grupo]);
+  assert.equal(e.estornado_por,'ANA');assert.equal(e.operador,'BIA');assert.ok(e.estornado_em && e.recebido_em);
+});

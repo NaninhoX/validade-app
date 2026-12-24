@@ -5,6 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "demo": "node server.js --demo",
     "lan": "node server.js --lan",
     "import": "node --env-file-if-exists=.env.local scripts/import.js",
     "usuario": "node --env-file-if-exists=.env.local scripts/usuario.js",

@@ -1,0 +1,33 @@
+/* StockFlow · complementos aos tokens (opcional, carregar depois de tokens.css)
+   1) os quatro estados de validade, cada um com cor + desenho + preenchimento próprios;
+   2) a marca nova no quadro do menu e do login, sem mexer no HTML nem no JavaScript;
+   3) acertos de contraste que os tokens sozinhos não alcançam. */
+
+/* ---------- estados: <span class="estado estado-vencido">Vencido</span> ---------- */
+.estado { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 10px 2px 8px; border: 2px solid transparent; border-radius: var(--r-sm); font-size: var(--fs-s); font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.estado::before { content: ""; flex: none; width: 14px; height: 14px; background: currentColor; -webkit-mask: var(--sinal) center / contain no-repeat; mask: var(--sinal) center / contain no-repeat; }
+/* cheio · octógono com X */
+.estado-vencido { background: var(--bad); color: var(--bad-ink); --sinal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M5 0h6l5 5v6l-5 5H5l-5-5V5zM5.4 4 4 5.4 6.6 8 4 10.6 5.4 12 8 9.4l2.6 2.6 1.4-1.4L9.4 8 12 5.4 10.6 4 8 6.6z'/%3E%3C/svg%3E"); }
+/* fundo suave com contorno forte · triângulo */
+.estado-critico { background: var(--crit-bg); color: var(--crit); border-color: var(--crit); --sinal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 .5 16 15H0zM7 5.5V10h2V5.5zM7 11.5v2h2v-2z'/%3E%3C/svg%3E"); }
+/* fundo suave sem contorno · relógio */
+.estado-atencao { background: var(--warn-bg); color: var(--warn); --sinal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 0a8 8 0 1 1-.01 0zM7 3.5v5.3l2.8 1.7 1-1.7L9 7.6V3.5z'/%3E%3C/svg%3E"); }
+/* sem fundo · anel com visto */
+.estado-ok { color: var(--good); border-color: var(--line); --sinal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 0a8 8 0 1 1-.01 0zM8 2a6 6 0 1 0 .01 0zM4.3 8.3l1.4-1.4 1.5 1.5 3.1-3.1 1.4 1.4-4.5 4.5z'/%3E%3C/svg%3E"); }
+
+/* ---------- marca nova no lugar do ícone de pacote ---------- */
+:root { --marca: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'%3E%3Cpath d='M80%2021.39L48%203.39L12.32%2023.46L12.32%2036.54L76.32%2072.54L76.32%2059.46L48%2075.39L16%2057.39L16%2074.61L48%2092.61L83.68%2072.54L83.68%2059.46L19.68%2023.46L19.68%2036.54L48%2020.61L80%2038.61Z'/%3E%3C/svg%3E"); }
+/* "html" na frente: o estilo embutido de login.html vem depois das folhas e empataria */
+.brand .logo > *, .box .logo > * { display: none; }
+html .brand .logo, html .box .logo { background: var(--brand); box-shadow: none; }
+.brand .logo::before, .box .logo::before { content: ""; width: 68%; height: 68%; background: var(--brand-mark); -webkit-mask: var(--marca) center / contain no-repeat; mask: var(--marca) center / contain no-repeat; }
+.box .logo::before { width: 38px; height: 38px; }
+
+/* ---------- contraste ---------- */
+/* no tema escuro o vermelho é claro: o número branco dos selos ficaria ilegível */
+.nav .badge-n, .gon .tag, .gt .tag { color: var(--bad-ink); }
+/* faixa de demonstração na cor da marca */
+.sf-demo { background: var(--brand); color: var(--brand-mark); }
+
+/* ---------- login: mesmo fundo de hoje, sem a mancha vermelha que era cor de loja ---------- */
+html body:has(> main.box) { background: radial-gradient(900px 500px at 15% 10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%), var(--bg); }

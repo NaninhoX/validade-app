@@ -28,32 +28,51 @@ function parsePreco(v) {
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* modo privado */ } }
 
+const nomeLoja = () => lsGet('eu', null)?.nome_loja || 'Minha loja';
+
+// troca de página: no app instalado cada página é um arquivo, no navegador é um endereço do servidor
+const irPara = p => { location.href = window.SFApp ? SFApp.pagina(p) : p; };
+
+// o último pedido alcançou o servidor? O selo do topo não diz "Online" enquanto a resposta for não.
+const Rede = { falhou: false, marca(v) { if (this.falhou === v) return; this.falhou = v; if (typeof Fila !== 'undefined') Fila.atualiza(); } };
+
 async function api(path, opts = {}) {
   const bin = opts.body instanceof ArrayBuffer;
   const headers = { 'X-Requested-With': 'validade' };
+  const lojaAtual = typeof S !== 'undefined' ? (S.identificado && S.loja) : lsGet('eu', null)?.loja;
+  if (lojaAtual) headers['X-StockFlow-Loja'] = lojaAtual;
+  if (opts.operadorFila) headers['X-Operador-Fila'] = encodeURIComponent(opts.operadorFila);
   if (opts.body !== undefined) headers['Content-Type'] = bin ? 'application/octet-stream' : 'application/json';
   // Consulta (GET) tenta de novo se a rede do celular falhar por um instante; gravação não repete sozinha (a fila do coletor cuida disso).
   const tentativas = opts.tentativas ?? ((opts.method || 'GET') === 'GET' ? 2 : 0);
+  const semRede = () => { Rede.marca(true); return Object.assign(new Error('Não consegui falar com o servidor. Confira o Wi-Fi ou o sinal e tente de novo.'), { rede: true }); };
+  // Só quem pede tem tempo limite (a fila do coletor): uma importação grande pode demorar de verdade.
+  const corte = opts.limite ? new AbortController() : null, relogio = corte && setTimeout(() => corte.abort(), opts.limite);
   let r;
   for (let i = 0; ; i++) {
     try {
       r = await fetch(path, {
-        method: opts.method || 'GET', headers, credentials: 'same-origin',
+        method: opts.method || 'GET', headers, credentials: 'same-origin', signal: corte?.signal,
         body: opts.body === undefined ? undefined : (bin ? opts.body : JSON.stringify(opts.body)),
       });
       break;
     } catch {
-      if (i >= tentativas) { const er = new Error('Não consegui falar com o servidor. Confira o Wi-Fi ou o sinal e tente de novo.'); er.rede = true; throw er; }
+      if (i >= tentativas || corte?.signal.aborted) { clearTimeout(relogio); throw semRede(); }
       await new Promise(ok => setTimeout(ok, 600 * (i + 1)));
     }
   }
-  let data = null;
-  try { data = await r.json(); } catch { /* sem corpo */ }
+  let data = null, legivel = true;
+  try { data = await r.json(); } catch { legivel = false; }
+  clearTimeout(relogio);
+  if (!legivel && corte?.signal.aborted) throw semRede();
+  // 200 que não é do StockFlow (página de bloqueio da rede, portal do Wi-Fi): nada foi gravado, então conta como falta de rede
+  if (r.ok && !legivel && r.status !== 204) { Rede.marca(true); throw Object.assign(new Error('A rede respondeu no lugar do servidor da loja. Pode ser bloqueio ou o portal do Wi-Fi.'), { rede: true }); }
   if (r.status === 401 && !opts.semRedirect && !location.pathname.startsWith('/login')) {
-    location.href = '/login?volta=' + encodeURIComponent(location.pathname + location.hash);
+    irPara('/login?volta=' + encodeURIComponent(location.pathname + location.hash));
     return new Promise(() => {});
   }
-  if (!r.ok) { const e = new Error((data && data.erro) || `erro ${r.status}`); e.status = r.status; e.dados = data; throw e; }
+  if (!r.ok) { const e = new Error((data && data.erro) || `erro ${r.status}`); e.status = r.status; e.dados = data; if (data?.rede) { e.rede = true; Rede.marca(true); } throw e; }   // rede: o programa do computador avisa que não alcançou o servidor da loja
+  Rede.marca(false);
   return data;
 }
 
@@ -188,6 +207,14 @@ const confTxt = l => {
   const d = Math.max(0, Math.round((Date.now() - Date.parse(l.conferido_em)) / 864e5));
   return { txt: 'Conferido ' + (d === 0 ? 'hoje' : 'há ' + d + ' d') + (l.conferido_por ? ' por ' + l.conferido_por : ''), cls: d > 60 ? 'velho' : 'ok' };
 };
-const pill = (status, cor) => `<span class="pill" style="--c:${esc(cor || '#6e6e73')}">${esc(status)}</span>`;
+// selo cheio na cor da faixa; o texto sai branco ou preto, o que tiver contraste de pelo menos 4,5:1
+const corSelo = cor => {
+  const c = /^#[0-9a-f]{6}$/i.test(cor || '') ? cor : '#6e6e73';
+  const l = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(v => (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4));
+  return `--c:${c};--ct:${1.05 / (l[0] * .2126 + l[1] * .7152 + l[2] * .0722 + .05) >= 4.5 ? '#fff' : '#161616'}`;
+};
+const pill = (status, cor) => `<span class="pill" style="${corSelo(cor)}">${esc(status)}</span>`;
+// muro de validade: a mesma cor na Visão geral e no Modo TV (i = posição do mês; 0 é o mês atual)
+const corMuro = (chave, i, corVencido) => (chave === 'Vencidos' ? corVencido : chave === 'Depois' ? '#22c55e' : i <= 1 ? '#f97316' : i === 2 ? '#eab308' : i <= 4 ? '#3b82f6' : '#06b6d4');
 const addr = (e, ok = true) => `<span class="addr${ok === false ? ' bad' : ''}" title="${esc(descEndereco(e) || 'fora do padrão')}">${esc(e || 'sem endereço')}</span>`;
 

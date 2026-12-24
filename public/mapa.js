@@ -151,7 +151,7 @@ const Mapa = (() => {
     stage.innerHTML = '<div class="gridview">' + ids.map((id, i) => {
       const d = porId.get(id), h = calor(d, false), r = respGondola(id);
       return '<button class="gt' + (h.vazio ? ' vazia' : '') + (M.sel === id ? ' sel' : '') + '" data-g="' + id + '" style="--i:' + i + ';' + (h.vazio ? '' : '--hc:' + h.bg + ';--hi:' + h.ink) + '" aria-label="Gôndola ' + id + '">' +
-        '<span class="n">' + id + '</span>' + (cfgTodas()[id] && cfgTodas()[id].nome ? '<span class="s">' + esc(cfgTodas()[id].nome) + '</span>' : '') + '<span class="t">' + (h.vazio ? 'vazia' : esc(h.txt)) + '</span>' + (d && !h.vazio ? '<span class="s">' + d.lotes + ' lotes</span>' : '') + (r ? '<span class="r">' + esc(r) + '</span>' : '') + (d && d.vencidos ? '<span class="tag">' + d.vencidos + '</span>' : '') + '</button>';
+        '<span class="n">' + id + '</span>' + (cfgTodas()[id] && cfgTodas()[id].nome ? '<span class="s">' + esc(cfgTodas()[id].nome) + '</span>' : '') + '<span class="t">' + (h.vazio ? 'vazia' : esc(h.txt)) + '</span>' + (d && !h.vazio ? '<span class="s">' + d.lotes + (d.lotes === 1 ? ' lote' : ' lotes') + '</span>' : '') + (r ? '<span class="r">' + esc(r) + '</span>' : '') + (d && d.vencidos ? '<span class="tag">' + d.vencidos + '</span>' : '') + '</button>';
     }).join('') + '</div>';
     $$('.gt', stage).forEach(b => b.addEventListener('click', () => escolheGondola(+b.dataset.g)));
     const aviso = $('#orfas'); if (aviso) aviso.innerHTML = '';
@@ -1478,7 +1478,7 @@ const Mapa = (() => {
   function legenda() {
     const m = METRICAS[M.metric];
     if (M.metric === 'status') {
-      return `<div class="legendbar">${(M.data.faixas || []).map(f => `<span class="pill" style="--c:${esc(f.cor)}">${esc(f.status)}</span>`).join('')}</div>`;
+      return `<div class="legendbar">${(M.data.faixas || []).map(f => `<span class="pill" style="${corSelo(f.cor)}">${esc(f.status)}</span>`).join('')}</div>`;
     }
     const [a, b, c2, d] = m.ramp.length === 4 ? m.ramp.map(r => r[1]) : [m.ramp[0][1], m.ramp[0][1], m.ramp[1][1], m.ramp[1][1]];
     return `<div class="legendbar"><span>${m.leg[0]}</span><span class="ramp" style="--r0:${a};--r1:${b};--r2:${c2};--r3:${d}"></span><span>${m.leg[1]}</span></div>`;
@@ -1488,11 +1488,27 @@ const Mapa = (() => {
     const v = M.view, L = M.data.layout;
     if (M.cam && M.cam.fit) M.cam = null;
     v.innerHTML = `
-      <div class="editbar reveal" style="margin-bottom:12px;justify-content:space-between">
-        <div class="seg" role="group" aria-label="O que mostrar no mapa">${Object.entries(METRICAS).map(([k, m]) => `<button data-metric="${k}" aria-pressed="${M.metric === k}" title="${esc(m.desc)}">${m.nome}</button>`).join('')}</div>
-        <div class="editbar">${legenda()}${!M.edit && !M.editG ? `<div class="seg" role="group" aria-label="Visualização"><button data-vista="grade" aria-pressed="${M.vista === 'grade'}">Grade</button><button data-vista="planta" aria-pressed="${M.vista === 'planta'}">Planta</button>${''}<button data-vista="3d" aria-pressed="${M.vista === '3d'}" title="Loja em 3D: gire, aproxime e ande pelos corredores; cada módulo de cada lado tem a sua cor">3D</button></div>` : ''}${M.vista === '3d' && !M.edit && !M.editG ? `<span class="tl3"><label for="tl" class="xs muted">Daqui a</label><input id="tl" type="range" min="0" max="120" step="5" value="${M.dias3d || 0}" aria-label="Ver como a loja fica daqui a alguns dias"><b id="tlv">${M.dias3d ? M.dias3d + ' d' : 'hoje'}</b></span><button id="rota3d" aria-pressed="${!!M.rota3d}" title="Desenha no chão o caminho para conferir os módulos mais importantes">Rota do dia</button><button id="link3d" title="Copia um link que abre o mapa exatamente neste ponto de vista">Copiar link</button>` : ''}${M.ctx.admin && !M.edit && !M.editG ? `<button id="editar">${ico('edit')} Editar planta</button><button id="editarG">${ico('edit')} Editar gôndolas</button>` : ''}</div>
-      </div>
-      ${L.provisorio && !M.edit ? `<div class="callout reveal" style="--i:1;margin-bottom:12px">${ico('info')}<div><b>Planta provisória.</b> As gôndolas estão em grade só para você já enxergar os dados. ${M.ctx.admin ? 'Clique em <b>Editar planta</b> para arrastar cada gôndola até a posição real, aplicar a proporção real, desenhar as setas de fluxo e enviar a imagem do layout da loja como fundo.' : 'Peça a um administrador para montar a planta real.'}</div></div>` : ''}
+      <section class="map-tools reveal" aria-label="Controles do mapa">
+        <div class="map-line">
+          <div class="seg" role="group" aria-label="O que mostrar no mapa">${Object.entries(METRICAS).map(([k, m]) => `<button data-metric="${k}" aria-pressed="${M.metric === k}" title="${esc(m.desc)}">${m.nome}</button>`).join('')}</div>
+          ${!M.edit && !M.editG ? `<div class="seg" role="group" aria-label="Visualização"><button data-vista="grade" aria-pressed="${M.vista === 'grade'}">Grade</button><button data-vista="planta" aria-pressed="${M.vista === 'planta'}">Planta</button><button data-vista="3d" aria-pressed="${M.vista === '3d'}" title="Loja em 3D: gire, aproxime e ande pelos corredores; cada módulo de cada lado tem a sua cor">3D</button></div>` : ''}
+          ${!emEdicao() ? `<select id="mapIr" aria-label="Ir para gôndola">
+            <option value="">Ir para gôndola…</option>
+            ${[...new Set([...L.gondolas, ...M.data.gondolas].map(g => g.id))].sort((a,b) => a-b).map(id =>
+              `<option value="${esc(String(id))}">${cfgG(id).nome ? esc(id + ' · ' + rotuloG(id)) : esc(rotuloG(id))}</option>`).join('')}
+          </select>` : ''}
+          ${M.ctx.admin && !emEdicao() ? `<details class="map-edit"><summary>Editar</summary><div><button id="editar">${ico('edit')} Editar planta</button><button id="editarG">${ico('edit')} Editar gôndolas</button></div></details>` : ''}
+        </div>
+        <div class="map-key">
+          ${legenda()}
+          ${M.metric === 'ronda' ? '<span class="map-never">Nunca conferido</span>' : ''}
+          ${M.metric === 'risco' ? '<span>Valor em alerta ou vencido</span>' : ''}
+          ${L.provisorio && !emEdicao() ? `<details class="map-note"><summary>Planta provisória</summary>
+            <p>As gôndolas estão em grade. ${M.ctx.admin ? 'Em Editar → Editar planta, ajuste posições, medidas, setas de fluxo e imagem de fundo.' : 'Peça a um administrador para definir a planta real.'}</p>
+          </details>` : ''}
+        </div>
+        ${tresD() ? `<div class="editbar map-extra"><span class="tl3"><label for="tl" class="xs muted">Daqui a</label><input id="tl" type="range" min="0" max="120" step="5" value="${M.dias3d || 0}" aria-label="Ver como a loja fica daqui a alguns dias"><b id="tlv">${M.dias3d ? M.dias3d + ' d' : 'hoje'}</b></span><button id="rota3d" aria-pressed="${!!M.rota3d}" title="Desenha no chão o caminho para conferir os módulos mais importantes">Rota do dia</button><button id="link3d" title="Copia um link que abre o mapa exatamente neste ponto de vista">Copiar link</button></div>` : ''}
+      </section>
       <div id="orfas" style="margin-bottom:12px"></div>
       <div class="stage-wrap">
         <div class="stage reveal" style="--i:2" id="stage" aria-label="Mapa da loja: arraste para mover, role ou use pinça para aproximar"></div>
@@ -1502,6 +1518,14 @@ const Mapa = (() => {
       </div>
       <div id="frente" class="frente" hidden></div>
       <div class="tip" id="tip"></div>`;
+    const ir = $('#mapIr', v);
+    if (ir) ir.addEventListener('change', () => {
+      if (!ir.value) return;
+      const id = Number(ir.value);
+      ir.value = '';
+      escolheGondola(id);
+      if (M.vista === 'grade') $('#stage .gt.sel')?.scrollIntoView({ block: 'nearest' });
+    });
     $$('[data-metric]', v).forEach(b => b.addEventListener('click', () => { M.metric = b.dataset.metric; lsSet('mapaMetrica', M.metric); montaTudo(); }));
     $$('[data-vista]', v).forEach(b => b.addEventListener('click', () => { M.vista = b.dataset.vista; lsSet('mapaVista', M.vista); M.cam = null; M.entra3d = M.vista === '3d'; montaTudo(); }));
     const tl = $('#tl', v);
@@ -1570,6 +1594,11 @@ const Mapa = (() => {
     M.data.layout = Geom.migrarLayout(data.layout, id => geomG(id)).layout;
     if (M.sel !== null && !data.gondolas.some(g => g.id === M.sel)) M.sel = null;
     montaTudo();
+    const destino = Number(q?.get('g'));
+    if (!est && destino > 0 && data.gondolas.some(g => g.id === destino)) {
+      escolheGondola(destino);
+      if (M.vista === 'grade') $('#stage .gt.sel')?.scrollIntoView({ block: 'nearest' });
+    }
     return data;
   }
 

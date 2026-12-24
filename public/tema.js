@@ -1,0 +1,2 @@
+// Aplica tema, densidade e menu guardados antes de a tela aparecer. Fica em arquivo porque a política de segurança recusa script dentro da página.
+(() => { try{var d=document.documentElement,t=JSON.parse(localStorage.getItem("tema")||"null"),n=JSON.parse(localStorage.getItem("densidade")||"null"),l=JSON.parse(localStorage.getItem("lateral")||"null");if(t==="claro")d.dataset.theme="light";else if(t==="escuro")d.dataset.theme="dark";if(n==="compacto")d.classList.add("compacto");if(l==="trilho")d.classList.add("trilho")}catch(e){} })();

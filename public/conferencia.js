@@ -24,7 +24,7 @@
   const total = itens.reduce((s, i) => s + i.qtd, 0), eans = new Set(itens.map(i => i.ean)).size;
   const fim = c.fechada_em ? hr(c.fechada_em) : 'em andamento';
   $('#folha').innerHTML = `
-    <header><div><h1>Conferência de ${esc((nomeTipo[c.tipo] || c.tipo).toLowerCase())} · AP52 São Pedro</h1><div style="color:#364a68">Lista em ordem alfabética do produto${c.aberta ? ' · conferência ainda aberta' : ''}</div></div>
+    <header><div><h1>Conferência de ${esc((nomeTipo[c.tipo] || c.tipo).toLowerCase())} · ${esc(nomeLoja())}</h1><div style="color:#424242">Lista em ordem alfabética do produto${c.aberta ? ' · conferência ainda aberta' : ''}</div></div>
       <div class="d"><b>${dt(c.aberta_em)}</b><br>Conferência nº ${c.id}</div></header>
     <div class="info">
       <div><small>Tipo</small><b>${esc(nomeTipo[c.tipo] || c.tipo)}</b></div>
@@ -39,5 +39,5 @@
     ${itens.length ? `<div class="tab"><table><thead><tr><th>EAN</th><th>Produto</th><th class="q">Qtd</th><th>Lote</th><th>Validade</th><th>Endereço</th>${comEsp ? `<th class="q">${rotEsp}</th>` : ''}</tr></thead>
       <tbody>${itens.map(linha).join('')}</tbody></table></div>` : '<p class="vazio">Nenhum item lido.</p>'}
     <div class="total"><span>Total: ${int(total)} ${total === 1 ? 'item' : 'itens'} · ${int(eans)} ${eans === 1 ? 'EAN' : 'EANs'} · ${int(itens.length)} ${itens.length === 1 ? 'linha' : 'linhas'}</span><span>Gerado em ${new Date().toLocaleString('pt-BR')}</span></div>`;
-  document.title = `Conferência ${c.id} ${nomeTipo[c.tipo] || ''} ${dt(c.aberta_em).replace(/\//g, '-')} · AP52`;
+  document.title = `Conferência ${c.id} ${nomeTipo[c.tipo] || ''} ${dt(c.aberta_em).replace(/\//g, '-')} · ${nomeLoja()}`;
 })();

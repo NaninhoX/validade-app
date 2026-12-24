@@ -1,16 +1,14 @@
 {
-  "name": "Coletor de Validade",
-  "short_name": "Validade",
+  "name": "StockFlow",
+  "short_name": "StockFlow",
   "start_url": "/#/coletor",
   "display": "standalone",
-  "background_color": "#f1f4f7",
-  "theme_color": "#013a7b",
+  "background_color": "#f5f5f5",
+  "theme_color": "#1b1b1b",
   "icons": [
-    {
-      "src": "icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    }
+    { "src": "icones/icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icones/icone-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icones/icone-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icones/icone-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

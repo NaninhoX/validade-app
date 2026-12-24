@@ -18,10 +18,26 @@ const Conferencias = (() => {
 
   // ---------- fila de operações (guardada no aparelho) ----------
   const fila = () => lsGet('confFila', []);
-  const salvaFila = l => lsSet('confFila', l);
-  const empilha = o => { const l = fila(); l.push(o); salvaFila(l); };
+  const salvaFila = l => {
+    try { localStorage.setItem('confFila', JSON.stringify(l)); }
+    catch (erro) { toast('Não foi possível salvar a fila. Confira o armazenamento do aparelho.', 'bad', 7000); throw erro; }
+    if (typeof Fila !== 'undefined') Fila.atualiza();
+  };
+  const autor = o => o.autorFila || o.body?.operador;
+  const minha = o => typeof S !== 'undefined' && S.identificado && S.op && (!S.login || autor(o) === S.op);
+  function confirmaEnvio(o) {
+    // Nunca remova pela posição de uma resposta que pode vir de outra aba.
+    const atual = fila();
+    const i = atual.findIndex(x => o.filaId ? x.filaId === o.filaId : JSON.stringify(x) === JSON.stringify(o));
+    if (i >= 0) { atual.splice(i, 1); salvaFila(atual); }
+  }
+  const empilha = o => {
+    const l = fila();
+    l.push({ ...o, filaId: uuid(), autorFila: autor(o) || op() });
+    salvaFila(l);
+  };
   const estadoTxt = c => (c.aberta ? 'Aberta' : c.tipo === 'RONDA' ? 'Fechada' : c.processada ? 'Processada' : 'Finalizada');
-  const estadoCor = c => (c.aberta ? 'var(--good)' : c.tipo === 'RONDA' ? 'var(--muted)' : c.processada ? 'var(--accent)' : 'var(--warn)');
+  const estadoCor = c => (c.aberta ? '--c:var(--good);--ct:var(--good-ink)' : c.tipo === 'RONDA' || c.processada ? '--c:var(--brand);--ct:var(--brand-mark)' : '--c:var(--warn);--ct:var(--warn-ink)');
   let drenando = false, ativo = null;      // ativo: estado da tela de bipagem aberta
   let cameraAberta = false;                 // com a câmera contínua aberta o nome de produto novo só é pedido depois
   const ehLocal = id => String(id).startsWith('L');
@@ -31,9 +47,9 @@ const Conferencias = (() => {
   const nomeDe = ean => (ativo && ativo.nomes[ean]) || (Catalogo.get(ean) || {}).nome || null;
   // leituras de produto sem cadastro e leituras recusadas ficam guardadas à parte: nunca travam as leituras seguintes nem se perdem
   const pendCad = () => lsGet('confPendCad', []);
-  const salvaPendCad = l => lsSet('confPendCad', l);
+  const salvaPendCad = l => localStorage.setItem('confPendCad', JSON.stringify(l));
   const recusadas = () => lsGet('confRecusadas', []);
-  const salvaRecusadas = l => lsSet('confRecusadas', l);
+  const salvaRecusadas = l => localStorage.setItem('confRecusadas', JSON.stringify(l));
   const pendDe = id => pendCad().filter(o => String(o.conf) === String(id));
   const pendSemCad = id => pendDe(id).filter(o => !o.decisao);          // produto sem cadastro
   const pendDecide = id => pendDe(id).filter(o => o.decisao);             // lote que não bate com o do app: espera a decisão
@@ -67,24 +83,36 @@ const Conferencias = (() => {
   }
 
   async function drena() {
+    if (typeof S === 'undefined' || !S.identificado || !S.op || !navigator.onLine) return;
+    if (navigator.locks) return navigator.locks.request('stockflow-conf', { ifAvailable: true }, lock => lock && enviaFila());
+    return enviaFila();
+  }
+  async function enviaFila() {
     if (drenando) return;
     drenando = true;
     try {
       for (;;) {
         const f = fila();
         if (!f.length) break;
-        const o = f[0];
-        if (aplicaNaPend(o)) { salvaFila(fila().slice(1)); continue; }
+        // Uma pessoa não pode fechar uma conferência que ainda tem leituras de outra conta na frente.
+        const o = f.find((x, i) => minha(x) && !f.slice(0, i).some(y => String(y.conf) === String(x.conf)));
+        if (!o) break;
+        if (aplicaNaPend(o)) { confirmaEnvio(o); continue; }
         let url = o.url;
         if (ehLocal(o.conf) && !o.criar) {
           const sid = mapaIds()[o.conf];
-          if (!sid) { salvaFila(fila().slice(1)); continue; }               // a criação foi recusada: descarta o que dependia dela
+          if (!sid) {
+            const l = recusadas();
+            l.push({ o, motivo: 'Criação da conferência ainda não confirmada. Revise antes de reenviar.', em: Date.now() });
+            localStorage.setItem('confRecusadas', JSON.stringify(l));
+            confirmaEnvio(o); continue;
+          }
           url = url.replace('/conferencias/' + o.conf, '/conferencias/' + sid);
         }
         try {
-          const r = await api(url, { method: o.metodo, body: o.body, tentativas: 0 });
-          if (o.criar) { const m = mapaIds(); m[o.conf] = r.id; lsSet('confMapa', m); }
-          salvaFila(fila().slice(1));
+          const r = await api(url, { method: o.metodo, body: o.body, tentativas: 0, operadorFila: autor(o), semRedirect: true });
+          if (o.criar) { const m = mapaIds(); m[o.conf] = r.id; localStorage.setItem('confMapa', JSON.stringify(m)); }
+          confirmaEnvio(o);
           if (ativo && ativo.id === o.conf) {
             if (r.nome && o.body && o.body.ean) { ativo.nomes[o.body.ean] = r.nome; ativo.rows.filter(x => x.ean === o.body.ean).forEach(x => { x.nome = r.nome; }); }
             if (r.item && o.metodo === 'POST' && ativo.ultimo) ativo.ultimo.total = r.item.qtd;
@@ -95,8 +123,7 @@ const Conferencias = (() => {
             if (r.avisos && r.avisos.length) toast(r.avisos.join(' · '), '', 5000);
           }
         } catch (e) {
-          if (!e.status) break;                                               // sem rede: tenta de novo depois
-          salvaFila(fila().slice(1));
+          if (Fila.adiavel(e) && !(e.dados && e.dados.sem_permissao)) break;           // sem permissão é definitivo: não pode travar a fila
           if (e.status === 422 && o.metodo === 'POST' && o.body && !o.body.nome) {   // EAN novo: sai da fila (não trava as seguintes) e espera o cadastro
             const l = pendCad(); l.push(o); salvaPendCad(l);
           } else if (e.status === 409 && e.dados && e.dados.pergunta && o.metodo === 'POST') {   // Validade: o lote não bate com o do app, espera a decisão
@@ -106,9 +133,12 @@ const Conferencias = (() => {
             toast(e.message, 'bad', 6000);
             if (ativo && ativo.id === o.conf) ativo.sujo = true;           // só leitura recusada suja a lista (ir para a espera não é recusa)
           }
+          confirmaEnvio(o);
         }
         if (ativo) desenha();
       }
+    } catch {
+      toast('Sincronização interrompida. Verifique o espaço no aparelho antes de tentar de novo.', 'bad', 6000);
     } finally {
       drenando = false;
       if (ativo) {
@@ -236,10 +266,11 @@ const Conferencias = (() => {
     const eVal = c.tipo === 'VALIDADE', eEnd = c.tipo === 'VALIDADE' || c.tipo === 'CONTAGEM';
     view.innerHTML = `<div class="cf cwrap" id="cf">
       <div class="card cf-head"><div class="cf-tit"><div><b>${esc(nomeTipo(c.tipo))}</b> <span class="muted">#${c.id} · ${esc(c.operador)}${c.nota ? ' · NF ' + esc(c.nota) : ''}</span></div>
-        <span class="pill" id="cfEstado" style="--c:${estadoCor(c)}">${estadoTxt(c)}</span></div>
+        <span class="pill" id="cfEstado" style="${estadoCor(c)}">${estadoTxt(c)}</span></div>
         <div class="cf-cont" id="cfCont" aria-live="polite"></div><div class="xs" id="cfEquipe"></div>
         <div class="cf-acoes">
-          ${editavel ? `<button class="primary" id="cfFechar">${ico('check')} Fechar conferência</button><button class="sm subtle" id="cfApagar">Descartar</button>`
+          ${editavel && c.pode_finalizar === false ? `<div class="muted" id="cfSoDono">O que você bipar já fica salvo. Quem fecha esta conferência é ${esc(c.operador)} ou um administrador.</div>`
+    : editavel ? `<button class="primary" id="cfFechar">${ico('check')} Fechar conferência</button><button class="sm subtle" id="cfApagar">Descartar</button>`
     : `<a class="btn primary" href="/api/conferencias/${c.id}.txt" download title="Primeira linha em branco e EAN;quantidade em cada linha. No Ideia Loja: check-out de ocorrência > ícone do coletor > Arquivo de TXT">${ico('download')} TXT para o Ideia Loja</a><a class="btn" href="/conferencia?id=${c.id}" target="_blank" rel="noopener">${ico('printer')} Imprimir ou salvar em PDF</a><a class="btn" href="/api/conferencias/${c.id}.csv" download>${ico('download')} CSV</a>${c.tipo !== 'RONDA' && !c.processada ? `<button id="cfProc">${ico('check')} Marcar como processada</button>` : ''}`}
         </div><div class="xs muted" id="cfSync">${c.processada ? `Processada${c.processada_por ? ' por ' + esc(c.processada_por) : ''} em ${dataBr(c.processada_em)} às ${hora(c.processada_em)}${c.min_ate_processar !== null ? ' (' + durTxt(c.min_ate_processar) + ' depois de finalizar)' : ''}` : ''}</div></div>
       <div id="cfAlertas"></div>
@@ -317,9 +348,9 @@ const Conferencias = (() => {
         const t = $('.cf-tit .muted'); if (t && !/NF /.test(t.textContent)) t.textContent += ' · NF ' + nf;
       } catch (er) { toast(er.message, 'bad', 6000); }
     });
-    $('#cfFechar').addEventListener('click', fechar);
+    const bf = $('#cfFechar'); if (bf) bf.addEventListener('click', fechar);
     const bd = $('#cfDes'); if (bd) bd.addEventListener('click', desfaz);
-    $('#cfApagar').addEventListener('click', async () => {
+    const ba = $('#cfApagar'); if (ba) ba.addEventListener('click', async () => {
       if (!confirm('Descartar esta conferência? As leituras dela serão apagadas' + (c.tipo === 'VALIDADE' ? ' e o que entrou no estoque por ela será estornado.' : '.'))) return;
       try { if (ehLocal(c.id) && !idServidor(c.id)) { salvaFila(fila().filter(o => String(o.conf) !== String(c.id))); localStorage.removeItem('confCache:' + c.id); lsSet('confIndex', lsGet('confIndex', []).filter(x => String(x.id) !== String(c.id))); location.hash = '#/conferencias'; return; } await esvazia(); await api('/api/conferencias/' + c.id, { method: 'DELETE' }); location.hash = '#/conferencias'; } catch (er) { toast(er.message, 'bad', 6000); }
     });
@@ -503,20 +534,31 @@ const Conferencias = (() => {
     if (a.c.tipo === 'VALIDADE') {                                        // fechar o módulo: o que o app tem ali e não foi bipado
       const sid = idServidor(a.id);
       if (sid && navigator.onLine && !temPend(a.id)) {
+        let enviando = false;
         try {
           const f = await api('/api/conferencias/' + sid + '/faltantes');
           if (f.modulos.length) {
             const r = await CadProduto.faltantes(f);
-            if (r) { const x = await api('/api/conferencias/' + sid + '/faltantes', { method: 'POST', body: { itens: r.itens, operador: op() } }); toast(pl(x.resolvidos, 'lote atualizado no estoque', 'lotes atualizados no estoque'), 'ok', 4000); }
+            if (r) { enviando = true; const x = await api('/api/conferencias/' + sid + '/faltantes', { method: 'POST', body: { itens: r.itens, operador: op() } }); toast(pl(x.resolvidos, 'lote atualizado no estoque', 'lotes atualizados no estoque'), 'ok', 4000); }
           }
-        } catch (er) { toast(er.message, 'bad', 5000); }
+        } catch (er) {
+          // recusa do servidor, ou dúvida se a baixa entrou: a conferência continua aberta, senão os lotes ficariam sem resolver
+          if (!er.rede || enviando) { toast(er.message + ' A conferência continua aberta.', 'bad', 7000); return; }
+          toast('Sem conexão: não deu para conferir o que ficou de fora do módulo.', '', 6000);
+        }
       } else toast('Sem conexão: não deu para conferir o que ficou de fora do módulo. Isso só aparece com internet.', '', 6000);
     }
     const ts = new Date().toISOString();
     empilha({ conf: a.id, metodo: 'POST', url: `/api/conferencias/${a.id}/fechar`, body: { operador: op(), ts } });
     a.c.fechada_em = ts; a.c.aberta = false; salvaCache();
     await drena();
-    if (!temPend(a.id) && idServidor(a.id)) { location.href = `/conferencia?id=${idServidor(a.id)}`; return; }
+    const recusa = x => String(x.o.conf) === String(a.id) && String(x.o.url).endsWith('/fechar');
+    if (!temPend(a.id) && recusadas().some(x => recusa(x) && x.em >= Date.parse(ts))) {      // o servidor não deixou finalizar: volta a ficar aberta
+      salvaRecusadas(recusadas().filter(x => !recusa(x)));
+      a.c.fechada_em = null; a.c.aberta = true; salvaCache(); desenha(); recarrega();
+      return;
+    }
+    if (!temPend(a.id) && idServidor(a.id)) { irPara(`/conferencia?id=${idServidor(a.id)}`); return; }
     toast('Conferência finalizada neste aparelho. Ela sobe quando a internet voltar.', 'ok', 7000);
     location.hash = '#/conferencias';
   }
@@ -650,7 +692,7 @@ const Conferencias = (() => {
         <div class="f-wrap" id="cfNotaW" style="margin-top:14px"><label class="f" for="cfNota">Número da NF (opcional)</label><input id="cfNota" inputmode="numeric" autocomplete="off" maxlength="40"></div>
         <button class="primary big" id="cfComecar" disabled>Começar a bipar</button></div>
       <div class="off-prep"><button class="sm" id="offPrepC">${ico('download')} Preparar para o modo avião</button><span class="xs muted" id="offInfoC"></span></div>
-      <div class="cf-bipa"><label class="f" for="cfBipa">Abrir pelo número</label><input id="cfBipa" autocomplete="off" inputmode="numeric" placeholder="Digite o número da conferência (ex.: 44) e tecle Enter"><span class="xs muted" id="cfBipaMsg"></span></div>
+      <div class="cf-bipa"><label class="f" for="cfBipa">Abrir pelo número</label><input id="cfBipa" autocomplete="off" inputmode="numeric" placeholder="Número (ex.: 44)"><span class="xs muted" id="cfBipaMsg"></span></div>
       <div class="cf-barra"><button class="primary" id="cfNovo">${ico('plus')} Nova conferência</button>
         <select id="cfFTipo" aria-label="Tipo"><option value="">Todos os tipos</option>${Object.keys(TIPOS).map(t => `<option value="${t}" ${f.tipo === t ? 'selected' : ''}>${TIPOS[t].nome}</option>`).join('')}</select>
         <input type="date" id="cfFData" aria-label="Dia"><select id="cfFOp" aria-label="Operador"><option value="">Todos os operadores</option></select></div>
@@ -698,7 +740,7 @@ const Conferencias = (() => {
     });
     const ops = new Set([...(S.ops || []), op()].filter(Boolean).map(x => String(x).toUpperCase()));
     const linhaConf = c => `<a class="row click cf-row" href="#/conferencia/${c.id}" style="color:inherit">
-          <span class="pill" style="--c:${estadoCor(c)}">${estadoTxt(c)}${ehLocal(c.id) && !idServidor(c.id) ? ' · só neste aparelho' : temPend(c.id) ? ' · a enviar' : ''}</span>
+          <span class="pill" style="${estadoCor(c)}">${estadoTxt(c)}${ehLocal(c.id) && !idServidor(c.id) ? ' · só neste aparelho' : temPend(c.id) ? ' · a enviar' : ''}</span>
           <div><div class="pname"><b>${esc(nomeTipo(c.tipo))}</b> <span class="muted">· ${esc(c.operador)}${c.nota ? ' · NF ' + esc(c.nota) : ''}</span></div>
             <div class="xs muted">${dataBr(c.aberta_em)} · ${hora(c.aberta_em)}${c.fechada_em ? ' às ' + hora(c.fechada_em) : ''} · ${durTxt(c.minutos)}</div></div>
           <div style="text-align:right"><b class="num">${int(c.itens)}</b> <span class="xs muted">itens</span><div class="xs muted">${pl(c.eans, 'EAN', 'EANs')}</div></div></a>`;
@@ -742,10 +784,14 @@ const Conferencias = (() => {
     enviandoRondas = true;
     try {
       for (const b of rondasPend()) {
-        try { await api('/api/conferencias/ronda', { method: 'POST', body: b, tentativas: 0 }); lsSet('confRondas', rondasPend().filter(x => x.client_id !== b.client_id)); }
-        catch (e) { if (e.status) lsSet('confRondas', rondasPend().filter(x => x.client_id !== b.client_id)); else break; }
+        if (!minha({ autorFila: b.operador })) continue;
+        try { await api('/api/conferencias/ronda', { method: 'POST', body: b, tentativas: 0, operadorFila: b.operador, semRedirect: true }); lsSet('confRondas', rondasPend().filter(x => x.client_id !== b.client_id)); }
+        catch (e) {
+          if (!Fila.adiavel(e)) toast('Resumo de ronda não confirmado. ' + e.message, 'bad', 5000);
+          break;
+        }
       }
-    } finally { enviandoRondas = false; }
+    } finally { enviandoRondas = false; if (typeof Fila !== 'undefined') Fila.atualiza(); }
   }
   function registrarRonda(turno, operador) {
     if (!turno || !turno.fim) return;
@@ -758,5 +804,5 @@ const Conferencias = (() => {
   setInterval(() => { enviaRondas(); if (fila().length) drena(); }, 20000);
   setTimeout(() => { enviaRondas(); if (fila().length) drena(); }, 3000);
 
-  return { burst, lista, cartaoHoje, registrarRonda };
+  return { burst, lista, cartaoHoje, registrarRonda, sincronizar: () => Promise.all([enviaRondas(), drena()]) };
 })();

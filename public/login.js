@@ -1,4 +1,4 @@
-  $('#logo').innerHTML = ico('box', 28);
+  if (window.SFApp) { const p = document.createElement('p'); p.className = 'small'; p.style.cssText = 'text-align:center;margin-top:8px'; p.innerHTML = '<a href="/conectar.html">Trocar de loja</a>'; $('.box').appendChild(p); }
   $('#nome').value = lsGet('ultimoNome', '');
   (lsGet('ultimoNome', '') ? $('#pin') : $('#nome')).focus();
   $('#pin').addEventListener('input', () => { const v = $('#pin').value, s = v.replace(new RegExp(String.fromCharCode(92) + 'D', 'g'), ''); if (v !== s) $('#pin').value = s; });   // só números, mesmo se vier colado com espaço
@@ -14,9 +14,10 @@
     $('#ok').disabled = true;
     try {
       const u = await api('/api/login', { method: 'POST', body: { nome, pin }, semRedirect: true });
+      if (window.SFApp) SFApp.entrou(u.token);
       lsSet('ultimoNome', u.nome);
       const volta = new URLSearchParams(location.search).get('volta');
-      location.href = volta && volta.startsWith('/') && !volta.startsWith('//') ? volta : '/';
+      irPara(volta && volta.startsWith('/') && !volta.startsWith('//') ? volta : '/');
     } catch (er) {
       $('#err').textContent = er.message;
       $('#f').classList.remove('shake'); void $('#f').offsetWidth; $('#f').classList.add('shake');

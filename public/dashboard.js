@@ -1,8 +1,11 @@
 'use strict';
-const S = { login: false, usuario: null, admin: true, op: 'LOCAL', ops: [], cfg: null, resumo: null };
+const S = { identificado: false, login: false, usuario: null, admin: true, op: 'LOCAL', ops: [], cfg: null, resumo: null };
 const ROTAS = {
+  missoes: { titulo: 'Missões do dia', sub: () => 'Retiradas e conferências por risco' },
+  retiradas: { titulo: 'Retiradas', sub: () => 'Vencidos e itens que vencem hoje' },
   geral: { titulo: 'Visão geral', sub: () => `Hoje, ${new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}` },
   mapa: { titulo: 'Mapa da loja', sub: () => 'Calor por gôndola, lado e prateleira' },
+  planograma: { titulo: 'Layout da loja', sub: () => 'Módulos e prateleiras que se reorganizam' },
   coletor: { titulo: 'Coletor', sub: () => 'Receber, conferir, dar baixa e buscar' },
   estoque: { titulo: 'Estoque', sub: () => 'Todos os lotes em loja' },
   mov: { titulo: 'Movimentações', sub: () => 'Tudo que o coletor e o painel registraram' },
@@ -66,6 +69,7 @@ function fechaMais() { $('#maisSheet').hidden = true; $('#maisBack').hidden = tr
 function alternaMais() { const abre = $('#maisSheet').hidden; $('#maisSheet').hidden = !abre; $('#maisBack').hidden = !abre; $('#maisBtn').setAttribute('aria-expanded', String(abre)); }
 
 async function rota() {
+  if (!S.identificado) return;
   const h = location.hash.replace(/^#\/?/, '') || 'geral';
   const [caminho, qs] = h.split('?');
   const [nome, param] = caminho.split('/');      // #/conferencia/12 => nome 'conferencia', id 12
@@ -79,7 +83,7 @@ async function rota() {
     $('#voltar').hidden = r === 'geral';
     window.scrollTo(0, 0);
     $('#tTitulo').textContent = ROTAS[r].titulo; $('#tSub').textContent = ROTAS[r].sub();
-    document.title = ROTAS[r].titulo + ' · Controle de Validade';
+    document.title = ROTAS[r].titulo + ' · StockFlow';
     view.style.animation = 'none'; void view.offsetWidth; view.style.animation = '';
     view.innerHTML = skeleton(r);
   };
@@ -107,6 +111,7 @@ async function rota() {
     const html = await PAGINAS[r](q, meu);
     if (meu !== token) return;
     if (typeof html === 'string') view.innerHTML = html;
+    if (!S.admin) $$('a[href="/api/export.xlsx"]').forEach(a => a.hidden = true);
     if (PAGINAS[r].ligar) PAGINAS[r].ligar(q);
   } catch (e) {
     if (meu === token) {
@@ -127,7 +132,7 @@ async function carregaResumo() {
 
 // ---------- visão geral ----------
 function donut(por) {
-  const R = 70, C = 2 * Math.PI * R, total = por.reduce((a, s) => a + s.lotes, 0) || 1;
+  const R = 70, C = 2 * Math.PI * R, total = por.reduce((a, s) => a + s.lotes, 0);
   let acc = 0;
   const segs = por.filter(s => s.lotes).map(s => { const len = s.lotes / total * C; const o = { s, len: Math.max(0, len - 2.5), off: acc }; acc += len; return o; });
   return `<div class="donut"><svg viewBox="0 0 190 190" role="img" aria-label="Distribuição dos lotes por status">
@@ -143,30 +148,157 @@ const muroSub = () => (muroMet() === 'valor' ? 'valor (R$) que vence por mês' :
 function muroBarras() {
   const met = muroMet(), d = MURO.dados;
   const max = Math.max(1, ...d.map(m => m[met]));
-  const corMes = (k, i) => (k === 'Vencidos' ? MURO.cor : k === 'Depois' ? '#22c55e' : i <= 1 ? '#f97316' : i === 2 ? '#eab308' : i <= 4 ? '#3b82f6' : '#06b6d4');
   const nomeMes = k => (k === 'Vencidos' ? 'Venc.' : k === 'Depois' ? '12m+' : new Date(k + '-15T12:00:00').toLocaleDateString('pt-BR', { month: 'short' }).replace('.', ''));
   const rot = v => (met === 'valor' ? (v >= 1000 ? (v / 1000).toFixed(1).replace('.', ',') + 'k' : Math.round(v)) : v >= 10000 ? Math.round(v / 1000) + 'k' : int(v));
-  return d.map((m, i) => `<div class="b" title="${esc(nomeMes(m.chave))}: ${int(m.qtd)} itens · ${brl(m.valor)} · ${m.lotes} lotes"><span class="v">${rot(m[met])}</span><div class="col" style="height:${Math.max(1.5, m[met] / max * 100)}%;--c:${corMes(m.chave, i - 1)};--i:${i}"></div><span class="m">${esc(nomeMes(m.chave))}</span></div>`).join('');
+  return d.map((m, i) => `<div class="b" title="${esc(nomeMes(m.chave))}: ${int(m.qtd)} itens · ${brl(m.valor)} · ${m.lotes} lotes"><span class="v">${rot(m[met])}</span><div class="col" style="height:${Math.max(1.5, m[met] / max * 100)}%;--c:${corMuro(m.chave, i - 1, MURO.cor)};--i:${i}"></div><span class="m">${esc(nomeMes(m.chave))}</span></div>`).join('');
 }
 
 const PAGINAS = {};
+const abrirMissaoValidade = async e => {                       // começa uma conferência de Validade já no módulo escolhido
+    const b = e.target.closest('[data-conf]'); if (!b) return;
+    b.disabled = true;
+    try {
+      const abertas = await api('/api/conferencias?tipo=VALIDADE&limite=200');                     // já tem uma aberta neste módulo? continua nela
+      const ja = (Array.isArray(abertas) ? abertas : abertas.itens || []).find(x => x.aberta && x.endereco === b.dataset.conf);
+      if (ja) { location.hash = '#/conferencia/' + ja.id; return; }
+      const c = await api('/api/conferencias', { method: 'POST', body: { tipo: 'VALIDADE', operador: S.op, endereco: b.dataset.conf, client_id: uuid() } }); location.hash = '#/conferencia/' + c.id; }
+    catch (er) { b.disabled = false; toast(er.rede ? 'Sem internet: abra a conferência pela tela Conferências' : er.message, 'bad', 5000); }
+  };
+PAGINAS.missoes = async (_, versao) => {
+  const {dia,itens,operadores} = await api('/api/missoes');
+  if (versao!==token) return;
+  const n = estado => itens.filter(x => x.estado===estado).length;
+  view.innerHTML = `<div class="card sf-missoes">
+    <div class="head"><div><h2>${int(n('Pendente'))} pendentes · ${int(n('Parcial'))} parciais · ${int(n('Concluída'))} concluídas</h2>
+    <p class="sub">${brData(dia)} · Retiradas primeiro. Em cada grupo, a maior exposição vem antes.</p></div>
+    <a href="#/geral">Visão geral</a></div>
+    <div class="sf-filtros"><label>Exibir <select id="sfFiltro"><option value="abertas">Em aberto</option><option value="minhas">Minhas em aberto</option><option value="livres">Sem responsável</option><option value="fim">Concluídas</option></select></label>
+    <span class="small muted">A baixa por RMA ou a conferência de validade confirma a execução de cada lote.</span></div>
+    <div id="sfLista" aria-live="polite"></div></div>`;
+  const filtro=$('#sfFiltro'), lista=$('#sfLista');
+  function render() {
+    const itensVisiveis = itens.filter(x => filtro.value==='fim' ? x.estado==='Concluída' :
+      x.estado!=='Concluída' && (filtro.value==='minhas' ? x.responsavel===S.op : filtro.value==='livres' ? !x.responsavel : true));
+    lista.innerHTML=itensVisiveis.map((x,i)=>{
+      const fim=x.estado==='Concluída', ret=x.tipo==='retirar';
+      const local=parseEndereco(x.endereco);
+      const dono=fim || !S.admin ? esc(x.responsavel || 'Sem responsável') :
+        `<select data-dono="${i}" aria-label="Responsável pelo lote ${esc(x.lote)}"><option value="">Sem responsável</option>${[...new Set([...operadores,x.responsavel])].filter(Boolean).map(nome=>`<option ${nome===x.responsavel?'selected':''}>${esc(nome)}</option>`).join('')}</select>`;
+      const acao=fim ? '<a href="#/mov">Movimentações</a>' : ret ? `<a href="#/retiradas?id=${x.lote_id}">Abrir retirada →</a>` :
+        local.valido ? `<button class="sm" data-conf="${esc(x.endereco)}">Conferir endereço</button>` :
+        `<a href="#/estoque?q=${encodeURIComponent(x.ean)}">Revisar endereço</a>`;
+      return `<article><div><div class="small">${local.valido ? `<a href="#/mapa?g=${local.gondola}">${esc(x.endereco)} ↗</a>` : 'Sem endereço válido'} · ${ret?'Retirada':'Conferência'} · ${esc(x.estado)}</div>
+        <h3>${esc(x.nome)}</h3>
+        <div class="small">Lote ${esc(x.lote)} · ${esc(brData(x.validade))} · ${int(x.qtd)} un.${x.valor!=null?' · '+brl(x.valor):''}</div>
+        ${x.prova?`<div class="small muted">${ret?int(x.unidades)+' un. retiradas hoje · ':''}Último registro #${x.prova.id} · ${esc(x.prova.por)} · ${esc(brDataHora(x.prova.em))}</div>`:''}</div>
+        <div class="sf-dono">${dono}${acao}</div></article>`;
+    }).join('') || '<p>Nenhuma missão neste filtro.</p>';
+    $$('[data-dono]',lista).forEach(el=>el.onchange=async()=>{
+      const item=itensVisiveis[+el.dataset.dono], nome=el.value;
+      filtro.disabled=el.disabled=true;
+      try {
+        await api('/api/missoes',{ method:'POST',operadorFila:S.op,body:{dia,id:item.id,nome,anterior:item.responsavel,operador:S.op} });
+        item.responsavel=nome; render(); toast('Responsável atualizado','ok');
+      } catch(e) { el.value=item.responsavel; toast(e.message,'bad',5500); }
+      finally { filtro.disabled=el.disabled=false; }
+    });
+  }
+  filtro.onchange=render;
+  lista.addEventListener('click',abrirMissaoValidade);
+  render();
+};
+PAGINAS.retiradas = async (q, versao) => {
+  const { itens, hojeRma } = await api('/api/retiradas');
+  if (versao !== token) return;
+  if (q.has('id')) {
+    const pos = itens.findIndex(x=>String(x.id)===q.get('id'));
+    if (pos<0) return '<div class="card">Este lote saiu da fila. <a href="#/missoes">Atualizar missões</a></div>';
+    itens.unshift(...itens.splice(pos,1));
+  }
+  const pend = itens.reduce((n, l) => n + l.qtd, 0);
+  const feitas = hojeRma.reduce((n, e) => n - e.delta, 0);
+  const linha = (l, i) => {
+    const revisar = l.misto || l.a_confirmar || l.lote === 'S/L';
+    const onde = l.endereco_ok && l.gondola
+      ? `<a href="#/mapa?g=${encodeURIComponent(l.gondola)}" title="Ver no mapa">${esc(l.endereco)} ↗</a>`
+      : esc(l.endereco || 'Sem endereço');
+    return `<article class="ret-linha">
+      <div><div class="small">${onde} · ${l.dias === 0 ? 'Vence hoje' : 'Vencido há ' + int(-l.dias) + ' d'}</div>
+      <h3>${esc(l.nome || l.ean)}</h3>
+      <div class="small">Lote <b>${esc(l.lote)}</b> · Validade ${brData(l.validade)} · EAN ${esc(l.ean)}</div>
+      ${revisar ? '<p class="small">Confirme o lote e a validade no estoque antes de retirar.</p>' : ''}
+      ${l.retiradas ? `<strong class="small">Parcial · ${int(l.retiradas)} un. retiradas hoje</strong>` : ''}</div>
+      <div class="ret-acao"><b>${int(l.qtd)} un.</b>${revisar ? `<a href="#/estoque?q=${encodeURIComponent(l.ean)}">Revisar</a>` :
+        `<button class="sm" data-ret="${i}" aria-label="Retirar lote ${esc(l.lote)} em ${esc(l.endereco)}">Retirar</button>`}</div>
+    </article>`;
+  };
+  view.innerHTML = `<div class="ret-painel">
+    <section class="card"><div class="head"><div><h2>Para retirar · ${int(pend)} un.</h2>
+    <div class="sub">${int(itens.length)} lotes · ${q.has('id')?'lote selecionado primeiro':'parciais primeiro, depois por endereço'}</div></div><a class="small" href="#/missoes">Missões do dia</a></div>
+    <div id="retAviso" role="status" hidden></div>
+    ${itens.map(linha).join('') || '<p>Nenhum lote para retirar. Confira as baixas de hoje.</p>'}</section>
+    <section class="card"><div class="head"><div><h2>RMA hoje · ${int(feitas)} un.</h2><div class="sub">Todas as baixas por RMA, sem estornos</div></div></div>
+    ${hojeRma.map(e => `<div class="ret-recibo"><b>Lote ${esc(e.lote)} · ${int(-e.delta)} un.</b><div class="small">${esc(e.endereco)} · ${esc(e.ean)}</div>
+    <div class="small muted">${esc(e.operador)} · ${esc(brDataHora(e.ts))}</div><div class="small">${esc(e.causa || 'Sem causa registrada')}</div></div>`).join('') || '<p class="muted">Nenhuma baixa por RMA hoje.</p>'}
+    <a href="#/mov" class="small">Ver movimentações →</a></section></div>`;
+  const botoes = $$('[data-ret]');
+  for (const b of botoes) b.onclick = async () => {
+    const l = itens[+b.dataset.ret];
+    const d = await Causa.dialogoBaixa({ titulo:'Registrar retirada por RMA', confirmarLote:l.lote,
+      sub:`${l.nome || l.ean} · ${l.endereco} · validade ${brData(l.validade)} · saldo ${l.qtd} un.`,
+      saldo:l.qtd, motivos:['RMA'] });
+    if (!d || versao !== token) return;
+    botoes.forEach(x => x.disabled = true);
+    const body = { client_id:uuid(), operador:S.op, lote_id:l.id, qtd:d.qtd, causa:d.causa,
+      conferencia:{ codigo:d.codigo, ean:l.ean, validade:l.validade, endereco:l.endereco, saldo:l.qtd, atualizado_em:l.atualizado_em } };
+    try {
+      const post = () => api('/api/retiradas', {method:'POST', operadorFila:S.op, body});
+      let r;
+      try { r = await post(); } catch (e) { if (!e.rede) throw e; r = await post(); }
+      if (!r?.ok) throw Error('Confirmação ausente.');
+      S.resumo = null;
+      toast(r.duplicado ? 'Retirada já registrada. Confira o histórico.' :
+        `Retirada registrada · saldo do lote: ${int(r.lote.qtd)} un.`, 'ok', 5000);
+      if (versao === token) { carregaResumo().catch(() => {}); rota(); }
+    } catch (e) {
+      if (versao !== token) return;
+      const aviso = $('#retAviso');
+      aviso.hidden = false;
+      aviso.innerHTML = `<p>${e.status && e.status < 500 ? esc(e.message) : 'Confirmação pendente. Consulte o histórico antes de repetir a retirada.'}</p>
+        <button class="sm">Atualizar fila</button> <a href="#/mov">Ver movimentações</a>`;
+      aviso.querySelector('button').onclick = rota;
+      aviso.scrollIntoView({block:'center'});
+    }
+  };
+};
+
+
 PAGINAS.geral = async () => {
-  const [res, fila, mapa, cfg, placar] = await Promise.all([carregaResumo(), api('/api/fila?limite=8'), api('/api/mapa'), api('/api/config'), S.admin ? api('/api/placar').catch(() => []) : []]);
+  const [res, fila, mapa, cfg, placar] = await Promise.all([carregaResumo(), api('/api/fila?limite=8'), api('/api/mapa?resumo=1'), api('/api/config'), S.admin ? api('/api/placar').catch(() => []) : []]);
   S.cfg = cfg;
   const t = res.totais, por = res.por_status, q = res.qualidade;
   MURO = { dados: res.muro, cor: por[0].cor };
   const gRisco = [...mapa.gondolas].sort((a, b) => b.risco - a.risco).slice(0, 5);
-  const f = cfg.faixas;
-  const f30 = f.find(x => x.ate === 30), f90 = f.find(x => x.ate === 90);
+  const regras = cfg.faixas.map((f, i) => ({ ...f, inicio: Math.max(1, (cfg.faixas[i-1]?.ate ?? 0) + 1) }))
+    .filter(f => f.status !== 'Vencido' && (f.ate === null || f.ate > 0) && (f.desconto > 0 || f.desconto_racao > 0));
+  const cob = res.cobertura, ev = res.evitada;
+  const medida = (nome, pct, base, desc) => `<div><span class="small">${nome}</span>
+    <strong>${base ? pct.toLocaleString('pt-BR') + '%' : '—'}</strong>
+    <div class="meter"><i style="width:${base ? Math.min(100,pct) : 0}%;--c:var(--accent)"></i></div>
+    <span class="xs muted">${base ? desc : 'Sem base para cálculo'}</span></div>`;
+  const metodo = `<details class="estimativa"><summary>Como estimamos</summary>
+    <p>O sistema aplica aos itens vendidos a regra de desconto e o preço de cadastro de hoje. Para itens já vencidos, usa o valor integral. Pode incluir lotes marcados como vendidos na planilha antiga. O total pode mudar com a data e os preços.</p>
+    <p>Em ${ev.ultimos.dias} dias, ${int(ev.ultimos.unidades)} un. consideradas em baixas por venda. No histórico, ${int(ev.sem_preco_un)} un. em risco sem preço ficaram fora do cálculo. Liquidações são separadas. A economia real exige conferência com o caixa.</p></details>`;
   const kpi = (i, rot, icone, valor, fmt, dica, cls = '', cor = 'var(--accent)', extra = '') => `<div class="card kpi reveal ${cls}" style="--i:${i}"><div class="glow" style="background:${cor}"></div><div class="lbl">${ico(icone)}${rot}</div><div class="val" data-count="${valor}" data-fmt="${fmt}">0</div><div class="hint">${dica}</div>${extra}</div>`;
   return `
-  <div class="kpis">
+  <div class="sf-entrada"><a class="btn primary" href="#/missoes">Missões do dia →</a><span class="small muted">Distribua retiradas e conferências por risco.</span></div>
+  <div class="kpis resumo-kpis">
     ${kpi(0, 'Valor em estoque', 'box', t.valor, 'brl', `${int(t.itens)} itens · ${t.lotes} lotes`, '', 'var(--accent)', tendHtml(res, 'valor_total', { descerEBom: null }))}
     ${kpi(1, 'Valor em risco', 'flame', t.valor_em_risco, 'brl', 'em alerta ou vencido', 'bad', '#e11d48', tendHtml(res, 'valor_risco', { descerEBom: true }))}
     ${kpi(2, 'Perda potencial', 'trend', t.perda_potencial, 'brl', 'se vender com o desconto da regra', '', '#f97316')}
-    ${kpi(3, 'Perda potencial evitada', 'check', res.evitada.evitada, 'brl', res.evitada.evitada ? `acumulado desde o início · ${brl(res.evitada.ultimos.evitada)} em ${res.evitada.ultimos.dias} dias${res.evitada.com_desconto && res.evitada.com_desconto.unidades ? ' · ' + res.evitada.com_desconto.unidades + ' un vendidas com desconto (' + brl(res.evitada.com_desconto.recuperado) + ' recuperados)' : ''}` : 'registre as vendas em Baixa → Venda', 'ok', '#16a34a')}
-    ${kpi(4, 'Vencidos em loja', 'alert', por[0].lotes, 'int', por[0].lotes ? `${brl(por[0].valor)} para retirar` : 'nada vencido', por[0].lotes ? 'bad' : '', '#9f1239', tendHtml(res, 'vencido_lotes', { descerEBom: true, fmt: int, un: ' lotes' }))}
-    ${kpi(5, 'Cobertura de validade', 'clipboard', Math.round(res.cobertura.pct_valor), 'pct', `${res.cobertura.modulos_ok} de ${res.cobertura.modulos} módulos conferidos em ${res.cobertura.dias} dias`, res.cobertura.pct_valor >= 80 ? 'ok' : res.cobertura.pct_valor >= 40 ? '' : 'bad', res.cobertura.pct_valor >= 80 ? '#16a34a' : res.cobertura.pct_valor >= 40 ? '#f59e0b' : '#e11d48')}
+    ${kpi(3, 'Estimativa pela regra atual', 'check', ev.evitada, 'brl', `acumulado · ${brl(ev.ultimos.evitada)} em ${ev.ultimos.dias} dias` + (ev.com_desconto?.unidades ? ` · ${int(ev.com_desconto.unidades)} un. em liquidação (${brl(ev.com_desconto.recuperado)} estimados)` : ''), 'ok', '#16a34a', metodo)}
+    ${kpi(4, 'Vencidos em loja', 'alert', por[0].lotes, 'int', por[0].lotes ? `${brl(por[0].valor)} para retirar` : 'nada vencido', por[0].lotes ? 'bad' : '', '#9f1239', '<a class="ret-link" href="#/retiradas">Abrir retiradas →</a>' + tendHtml(res, 'vencido_lotes', { descerEBom: true, fmt: int, un: ' lotes' }))}
+    ${cob.modulos ? kpi(5, 'Módulos conferidos', 'clipboard', Math.round(cob.pct_modulos), 'pct', `${cob.modulos_ok} de ${cob.modulos} módulos em ${cob.dias} dias`, cob.pct_modulos >= 80 ? 'ok' : cob.pct_modulos >= 40 ? '' : 'bad') : '<div class="card kpi"><div class="lbl">Módulos conferidos</div><div class="val">—</div><div class="hint">Sem endereços com estoque</div></div>'}
   </div>
   <div class="grid cols-2" style="margin-top:18px">
     <div class="card reveal" style="--i:4"><div class="head"><h2>Validade do estoque</h2><span class="sub">toque numa fatia para filtrar</span></div>
@@ -179,27 +311,29 @@ PAGINAS.geral = async () => {
   </div>
   <div class="grid cols-2" style="margin-top:18px">
     <div class="card reveal" style="--i:5"><div class="head"><div><h2>Cobertura de validade</h2><div class="sub">estoque em módulos conferidos nos últimos ${res.cobertura.dias} dias · meta 100%</div></div></div>
-      <div style="display:flex;align-items:baseline;gap:10px"><b style="font:700 34px var(--font-display)">${String(res.cobertura.pct_valor).replace('.', ',')}%</b><span class="muted small">${brl(res.cobertura.valor_ok)} de ${brl(res.cobertura.valor)}</span></div>
-      <div class="meter" style="margin:8px 0 14px"><i style="width:${Math.min(100, res.cobertura.pct_valor)}%;--c:${res.cobertura.pct_valor >= 80 ? 'var(--good)' : res.cobertura.pct_valor >= 40 ? 'var(--warn)' : 'var(--bad)'}"></i></div>
+      <div class="cobertura-dupla">
+        ${medida('Por módulo', cob.pct_modulos, cob.modulos, cob.modulos_ok + ' de ' + cob.modulos + ' módulos')}
+        ${medida('Por valor', cob.pct_valor, cob.valor, brl(cob.valor_ok) + ' de ' + brl(cob.valor))}
+      </div>
+      ${res.cobertura_pessoas.length ? '<p class="xs muted">Por responsável · percentual do valor conferido</p>' : ''}
       ${res.cobertura_pessoas.length ? res.cobertura_pessoas.map(p => `<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>${esc((n => n.charAt(0) + n.slice(1).toLowerCase())(p.nome))} <span class="xs muted">${p.ok} de ${p.modulos} módulos</span></span><b class="num">${String(p.pct_valor).replace('.', ',')}%</b></div><div class="meter" style="margin-top:4px"><i style="width:${Math.min(100, p.pct_valor)}%"></i></div></div>`).join('') : '<p class="muted small">Defina os responsáveis dos setores em Configurações para ver a cobertura por pessoa.</p>'}</div>
     <div class="card reveal" style="--i:6"><div class="head"><div><h2>Conferir hoje</h2><div class="sub">módulos que mais precisam, por valor × dias sem conferir</div></div><a href="#/mapa" class="small">Ver no mapa →</a></div>
-      <div id="filaConf">${res.fila_conferencia.length ? res.fila_conferencia.slice(0, 8).map(m => `<div class="row" style="grid-template-columns:auto minmax(0,1fr) auto"><span class="addr">${esc(m.endereco)}</span>
+      <div id="filaConf">${res.fila_conferencia.length ? res.fila_conferencia.slice(0, 8).map(m => `<div class="row" style="grid-template-columns:auto minmax(0,1fr) auto">${mapa.gondolas.some(g => g.id === Number(m.gondola)) ? `<a class="addr" href="#/mapa?g=${Number(m.gondola)}" title="Localizar gôndola no mapa">${esc(m.endereco)}</a>` : `<span class="addr">${esc(m.endereco)}</span>`}
         <div style="min-width:0"><div class="pname">${brlK(m.valor)} em ${m.lotes} ${m.lotes === 1 ? 'lote' : 'lotes'}</div><div class="xs muted">${m.dias === null ? 'nunca conferido' : 'conferido há ' + m.dias + ' d'}${m.resp.length ? ' · ' + esc(m.resp.map(n => n.charAt(0) + n.slice(1).toLowerCase()).join(', ')) : ''}</div></div>
-        <button class="sm" data-conf="${esc(m.endereco)}">Conferir</button></div>`).join('') : '<p class="muted">Tudo conferido nos últimos ' + res.cobertura.dias + ' dias.</p>'}</div></div>
+        <button class="sm" data-conf="${esc(m.endereco)}">Conferir</button></div>`).join('') : !cob.modulos ? '<p class="muted">Sem módulos com estoque para conferir.</p>' : '<p class="muted">Tudo conferido nos últimos ' + res.cobertura.dias + ' dias.</p>'}</div></div>
   </div>
   <div class="grid cols-2" style="margin-top:18px">
     <div class="card reveal" style="--i:6"><div class="head"><h2>Fazer hoje</h2><a href="#/estoque" class="small">Ver estoque →</a></div>
       ${fila.length ? fila.map(r => `<div class="row click" data-q="${esc(r.ean)}"><span class="dot" style="--c:${esc(r.cor)}"></span>
         <div style="min-width:0"><div class="pname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.nome || r.ean)}</div><div class="xs muted">${addr(r.endereco, r.endereco_ok)} lote ${esc(r.lote)} · ${r.qtd} un · ${esc(r.acao_sugerida)}</div></div>
-        <div style="text-align:right">${pill(r.status, r.cor)}<div class="xs muted" style="margin-top:3px">${r.dias <= 0 ? 'venceu há ' + (-r.dias) + ' d' : 'em ' + r.dias + ' d'}</div></div></div>`).join('') : '<p class="muted">Nada urgente.</p>'}</div>
+        <div style="text-align:right">${pill(r.status, r.cor)}<div class="xs muted" style="margin-top:3px">${r.dias === 0 ? 'vence hoje' : r.dias < 0 ? 'venceu há ' + (-r.dias) + ' d' : 'em ' + r.dias + ' d'}</div></div></div>`).join('') : '<p class="muted">Nada urgente.</p>'}</div>
     <div class="grid" style="align-content:start">
       <div class="card reveal" style="--i:7"><div class="head"><h2>Regra de prevenção vigente</h2></div>
         <div style="display:grid;gap:10px">
-          <div class="row" style="grid-template-columns:auto 1fr;border:0;padding:0"><span class="pill" style="--c:${esc(f30.cor)}">até ${f30.ate} dias</span><div><b>${f30.desconto}%</b> em tudo</div></div>
-          <div class="row" style="grid-template-columns:auto 1fr;border:0;padding:0"><span class="pill" style="--c:${esc(f90.cor)}">até ${f90.ate} dias</span><div>Ração seca e úmida <b>${f90.desconto_racao}%</b> · demais itens <b>${f90.desconto}%</b></div></div>
+          ${regras.map(f => `<div class="row" style="grid-template-columns:auto 1fr;border:0;padding:0"><span class="pill" style="${corSelo(f.cor)}">${f.ate === null ? f.inicio + ' dias ou mais' : f.inicio + ' a ' + f.ate + ' dias'}</span><div>${f.desconto_racao != null && f.desconto_racao !== f.desconto ? `Ração <b>${f.desconto_racao}%</b> · demais itens <b>${f.desconto}%</b>` : `<b>${f.desconto}%</b> em tudo`}</div></div>`).join('') || '<span class="muted">Sem descontos configurados.</span>'}
         </div></div>
       <div class="card reveal" style="--i:8"><div class="head"><h2>Gôndolas que pedem atenção</h2><a href="#/mapa" class="small">Abrir mapa →</a></div>
-        ${gRisco.map(g => `<a class="row click" href="#/mapa" data-g="${g.id}" style="color:inherit"><span class="dot" style="--c:${esc(g.cor || '#94a3b8')}"></span><div><div class="pname">Gôndola ${g.id}</div><div class="xs muted">${g.vencidos} vencidos · ${g.nunca_contada ? 'nunca conferida' : g.dias_sem_ronda !== null ? 'conferida há ' + g.dias_sem_ronda + ' d' : ''}</div></div><b class="num">${brlK(g.risco)}</b></a>`).join('') || '<p class="muted">Sem dados.</p>'}</div>
+        ${gRisco.map(g => `<a class="row click" href="#/mapa?g=${g.id}" data-g="${g.id}" style="color:inherit"><span class="dot" style="--c:${esc(g.cor || '#94a3b8')}"></span><div><div class="pname">Gôndola ${g.id}</div><div class="xs muted">${g.vencidos} vencidos · ${g.nunca_contada ? 'nunca conferida' : g.dias_sem_ronda !== null ? 'conferida há ' + g.dias_sem_ronda + ' d' : ''}</div></div><b class="num">${brlK(g.risco)}</b></a>`).join('') || '<p class="muted">Sem dados.</p>'}</div>
     </div>
   </div>
   <div class="card reveal" id="cardCausas" style="--i:9;margin-top:18px"></div>
@@ -238,16 +372,7 @@ PAGINAS.geral.ligar = () => {
   Conferencias.cartaoHoje($('#hojeCard'));
   $$('[data-count]').forEach(el => contar(el, +el.dataset.count, el.dataset.fmt === 'brl' ? brl : el.dataset.fmt === 'pct' ? n => int(n) + '%' : int));
   const fc = $('#filaConf');
-  if (fc) fc.addEventListener('click', async e => {                       // começa uma conferência de Validade já no módulo escolhido
-    const b = e.target.closest('[data-conf]'); if (!b) return;
-    b.disabled = true;
-    try {
-      const abertas = await api('/api/conferencias?tipo=VALIDADE&limite=200');                     // já tem uma aberta neste módulo? continua nela
-      const ja = (Array.isArray(abertas) ? abertas : abertas.itens || []).find(x => x.aberta && x.endereco === b.dataset.conf);
-      if (ja) { location.hash = '#/conferencia/' + ja.id; return; }
-      const c = await api('/api/conferencias', { method: 'POST', body: { tipo: 'VALIDADE', operador: S.op, endereco: b.dataset.conf, client_id: uuid() } }); location.hash = '#/conferencia/' + c.id; }
-    catch (er) { b.disabled = false; toast(er.rede ? 'Sem internet: abra a conferência pela tela Conferências' : er.message, 'bad', 5000); }
-  });
+  if (fc) fc.addEventListener('click', abrirMissaoValidade);
   requestAnimationFrame(() => requestAnimationFrame(() => $$('.seg-arc').forEach(c => { c.style.strokeDasharray = `${c.dataset.len} ${c.dataset.c - c.dataset.len}`; })));
   $$('[data-status]').forEach(el => el.addEventListener('click', () => { location.hash = '#/estoque?status=' + encodeURIComponent(el.dataset.status); }));
   $$('.row[data-q]').forEach(el => el.addEventListener('click', () => { location.hash = '#/estoque?q=' + encodeURIComponent(el.dataset.q); }));
@@ -293,12 +418,14 @@ function tendHtml(res, campo, o) {
 const E = { ordem: '', dir: 'asc', por: '', desde: '', q: '', status: '', gondola: '', marca: '', offset: 0, total: 0, marcas: [] };
 PAGINAS.estoque = async q => {
   E.q = q.get('q') || ''; E.status = q.get('status') || ''; E.gondola = q.get('gondola') || ''; E.marca = q.get('marca') || ''; E.sempreco = ['1', 'antigo', 'semcad'].includes(q.get('sempreco')) ? q.get('sempreco') : ''; E.vista = lsGet('estVista', 'produto');
-  const [res, cfg, todas, gcfg] = await Promise.all([S.resumo ? Promise.resolve(S.resumo) : carregaResumo(), S.cfg ? Promise.resolve(S.cfg) : api('/api/config'), api('/api/lotes?limite=1'), api('/api/gondolas').catch(() => ({}))]);
+  const [res, cfg, todas, gcfg] = await Promise.all([S.resumo ? Promise.resolve(S.resumo) : carregaResumo(), S.cfg ? Promise.resolve(S.cfg) : api('/api/config'), api('/api/marcas').catch(e => { if (e.status !== 404) throw e; return api('/api/lotes?limite=1'); }),   // servidor antigo não tem /api/marcas
+    api('/api/gondolas').catch(() => ({}))]);
   S.cfg = cfg; E.marcas = todas.marcas;
   const gond = [...new Set([...Array.from({ length: 19 }, (_, i) => i + 1), ...Object.keys(gcfg).map(Number)])].sort((a, b) => a - b);
   return `<div class="grid" style="gap:14px">
     <div class="reveal filters">
-      <div class="search"><span id="ss"></span><input id="fq" type="search" placeholder="Buscar produto, EAN, lote ou endereço" value="${esc(E.q)}" aria-label="Buscar"></div>
+      <div class="search"><span id="ss"></span><input id="fq" type="search" placeholder="Produto, EAN ou lote" value="${esc(E.q)}" aria-label="Buscar produto, EAN, lote ou endereço"></div>
+      <button type="button" class="solo-m" id="fabre" aria-expanded="false">Filtros</button>
       <select id="fgond" aria-label="Gôndola"><option value="">Todas as gôndolas</option>${gond.map(g => `<option ${E.gondola == g ? 'selected' : ''} value="${g}">${g} · ${esc((gcfg[g] && gcfg[g].nome) || 'Gôndola')}</option>`).join('')}</select>
       <select id="fmarca" aria-label="Marca"><option value="">Todas as marcas</option>${E.marcas.map(m => `<option ${E.marca === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
       <select id="fpreco" aria-label="Preço"><option value="">Com e sem preço</option><option value="1" ${E.sempreco === '1' ? 'selected' : ''}>Só sem preço</option><option value="antigo" ${E.sempreco === 'antigo' ? 'selected' : ''}>Preço desatualizado (+60 d ou sem data)</option><option value="semcad" ${E.sempreco === 'semcad' ? 'selected' : ''}>Produto sem cadastro</option></select>
@@ -317,6 +444,12 @@ PAGINAS.estoque = async q => {
 };
 PAGINAS.estoque.ligar = () => {
   $('#ss').innerHTML = ico('search');
+  // no celular os seletores ficam atrás do botão "Filtros", que diz quantos estão valendo
+  const contaFiltros = () => { const n = [E.gondola, E.marca, E.sempreco, E.por, E.desde].filter(Boolean).length; $('#fabre').textContent = n ? `Filtros (${n})` : 'Filtros'; };
+  contaFiltros();
+  $('#fabre').addEventListener('click', () => $('#fabre').setAttribute('aria-expanded', $('.filters').classList.toggle('aberto')));
+  $('.filters').addEventListener('change', contaFiltros);
+  $('#fst [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   const recarrega = () => (E.vista === 'produto' ? EstGrp.carrega(true) : carregaEstoque(true));
   let deb;
   $('#fq').addEventListener('input', e => { clearTimeout(deb); deb = setTimeout(() => { E.q = e.target.value.trim(); recarrega(); }, 250); });
@@ -411,7 +544,7 @@ PAGINAS.mov = async () => {
   return `<div class="card reveal"><div class="tl">${ev.map((e, i) => `<div class="ev" style="--c:${TIPO_COR[e.tipo] || '#8e8e93'};${e.desfeito ? 'opacity:.45' : ''};${i < 12 ? `animation:rise .4s var(--ease) both;animation-delay:${i * 35}ms` : ''}">
     <div style="display:flex;gap:12px;align-items:baseline;justify-content:space-between;flex-wrap:wrap"><div><b>${esc(TIPO_TXT[e.tipo] || e.tipo)}</b>${e.historico ? ' <span class="xs faint">(histórico)</span>' : ''} · ${esc(e.nome || e.ean)}</div><div class="xs muted">${brDataHora(e.ts)} · ${esc(e.operador || '')}</div></div>
     <div class="xs muted" style="margin-top:2px">${e.lote ? 'lote ' + esc(e.lote) + ' · ' : ''}${e.endereco ? addr(e.endereco, U_ok(e.endereco)) + ' · ' : ''}<b style="color:${e.delta < 0 ? 'var(--bad)' : 'var(--good)'}">${e.delta > 0 ? '+' : ''}${e.delta}</b>${e.qtd_depois !== null ? ` → saldo ${e.qtd_depois}` : ''}${e.motivo ? ' · ' + esc(e.motivo) : ''}${e.causa ? ' · causa: ' + esc(e.causa) : ''}
-    ${!e.desfeito && !e.historico && e.tipo !== 'IMPORT' ? `<button class="sm subtle" data-grupo="${esc(e.grupo)}" style="margin-left:8px;min-height:24px">${ico('undo')} Desfazer</button>` : ''}${e.desfeito ? ' · <i>desfeito</i>' : ''}</div></div>`).join('')}</div></div>`;
+    ${S.admin && !e.desfeito && !e.historico && e.tipo !== 'IMPORT' ? `<button class="sm subtle" data-grupo="${esc(e.grupo)}" style="margin-left:8px">${ico('undo')} Desfazer</button>` : ''}${e.desfeito ? ' · <i>desfeito</i>' + (e.estornado_por ? ' por '+esc(e.estornado_por)+' · '+brDataHora(e.estornado_em) : '') : ''}</div></div>`).join('')}</div></div>`;
 };
 const U_ok = e => parseEndereco(e).valido;
 PAGINAS.mov.ligar = () => view.addEventListener('click', async e => {
@@ -438,15 +571,16 @@ PAGINAS.config = async () => {
   return `<div class="grid cols-2" style="align-items:start">
     <div class="grid">
       <div class="card reveal"><div class="head"><div><h2>Regras de desconto</h2><div class="sub">Uma regra só para o painel, o mapa e o coletor</div></div></div>
-        <div class="callout" style="margin-bottom:14px">${ico('info')}<div><b>Prevenção vigente:</b> até 90 dias, ração (seca e úmida) 20% e demais itens 30%; até 30 dias, tudo 50%. Não existe mais a faixa de 10%.</div></div>
+        <div class="callout" style="margin-bottom:14px">${ico('info')}<div><b>Prevenção vigente:</b> consulte as faixas abaixo. Após salvar, os descontos passam a valer no painel, no mapa e no coletor.</div></div>
         <div class="scroll"><table><thead><tr><th>Status</th><th>Até (dias)</th><th>Geral %</th><th>Ração %</th></tr></thead><tbody id="faixas">${cfg.faixas.map((f, i) => `<tr><td>${pill(f.status, f.cor)}</td>
-          <td>${f.ate === null ? '<span class="muted">acima</span>' : `<input type="number" style="width:90px" data-i="${i}" data-k="ate" value="${f.ate}" ${S.admin ? '' : 'disabled'}>`}</td>
-          <td><input type="number" min="0" max="100" style="width:90px" data-i="${i}" data-k="desconto" value="${f.desconto}" ${S.admin ? '' : 'disabled'}></td>
-          <td><input type="number" min="0" max="100" style="width:90px" data-i="${i}" data-k="desconto_racao" value="${f.desconto_racao}" ${S.admin ? '' : 'disabled'}></td></tr>`).join('')}</tbody></table></div>
+          <td>${f.ate === null ? '<span class="muted">acima</span>' : `<input type="number" style="width:64px" aria-label="Até quantos dias: ${esc(f.status)}" data-i="${i}" data-k="ate" value="${f.ate}" ${S.admin ? '' : 'disabled'}>`}</td>
+          <td><input type="number" min="0" max="100" style="width:64px" aria-label="Desconto geral %: ${esc(f.status)}" data-i="${i}" data-k="desconto" value="${f.desconto}" ${S.admin ? '' : 'disabled'}></td>
+          <td><input type="number" min="0" max="100" style="width:64px" aria-label="Desconto de ração %: ${esc(f.status)}" data-i="${i}" data-k="desconto_racao" value="${f.desconto_racao}" ${S.admin ? '' : 'disabled'}></td></tr>`).join('')}</tbody></table></div>
         <label class="small" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px">Avisar no recebimento quando o lote chegar com menos de <input type="number" id="valMin" min="0" max="365" style="width:90px" value="${cfg.validade_minima ?? 90}" ${S.admin ? '' : 'disabled'}> dias <span class="xs muted">(0 = não avisar)</span></label>
         ${S.admin ? `<div style="margin-top:14px"><button class="primary" id="salvaFaixas">${ico('check')} Salvar regras</button></div>` : '<p class="small muted" style="margin-top:12px">Só administradores podem alterar.</p>'}</div>
       <div class="card reveal" style="--i:1"><div class="head"><h2>Dados</h2></div>
-        <div class="editbar"><a class="btn" href="/api/export.xlsx" download>${ico('download')} Exportar .xlsx</a> <a class="btn" href="/briefing" target="_blank" rel="noopener">Briefing do dia (1 página)</a> <a class="btn" href="/briefing-semanal" target="_blank" rel="noopener">Briefing semanal (1 página)</a> <a class="btn" href="/rma" target="_blank" rel="noopener">Lista de avaria e RMA</a> <a class="btn" href="#/folha">${ico('camera')} Importar folha</a></div>
+        <div class="editbar"><a class="btn" href="/api/export.xlsx" download>${ico('download')} Exportar .xlsx</a> <a class="btn" href="/briefing" target="_blank" rel="noopener">Briefing do dia (1 página)</a> <a class="btn" href="/briefing-semanal" target="_blank" rel="noopener">Briefing semanal (1 página)</a> <a class="btn" href="/rma" target="_blank" rel="noopener">Lista de avaria e RMA</a> <a class="btn" href="#/folha">${ico('camera')} Importar folha</a>
+</div>
         ${S.admin ? `<hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><h3 style="margin-bottom:8px">Importar planilha</h3><p class="small muted" style="margin-bottom:10px">Formato do Controle_Validade (abas Produtos, FIFO, Histórico, Recebimento) ou o arquivo exportado aqui. Limite de ~4 MB; para a carga grande, use <code>npm run import</code>.</p>
         <input type="file" id="arq" accept=".xlsx"><label class="small" style="display:flex;gap:8px;align-items:center;margin:12px 0"><input type="checkbox" id="subst" style="width:auto;min-height:0"> Substituir todo o estoque e as movimentações atuais</label>
         <button id="importar">${ico('upload')} Importar</button><pre id="impRel" class="small" style="white-space:pre-wrap;margin-top:12px"></pre>` : ''}</div>
@@ -454,10 +588,23 @@ PAGINAS.config = async () => {
     ${S.admin ? `<div class="card reveal" style="--i:2"><div class="head"><div><h2>Equipe</h2><div class="sub">${S.login ? 'Cada pessoa entra com nome e PIN' : 'Login desligado neste computador — crie os acessos antes de publicar'}</div></div><button class="sm" id="novoUser">${ico('plus')} Novo</button></div>
       ${users ? users.map(u => `<div class="row" style="grid-template-columns:auto 1fr auto;${u.ativo ? '' : 'opacity:.5'}"><div class="avatar" style="width:36px;height:36px">${esc(u.nome.slice(0, 1))}</div><div><div class="pname">${esc(u.nome)}</div><div class="xs muted">${u.papel === 'admin' ? 'Administrador' : 'Operador'} · ${u.bloqueado_ate && u.bloqueado_ate > new Date().toISOString() ? '<span style="color:var(--bad)">bloqueado por tentativas erradas (crie um PIN novo para liberar)</span>' : u.tem_pin ? 'PIN definido' + (u.falhas ? ` · <span style="color:var(--warn)">${u.falhas} tentativa${u.falhas > 1 ? 's' : ''} errada${u.falhas > 1 ? 's' : ''}</span>` : '') : '<span style="color:var(--warn)">sem PIN (não consegue entrar)</span>'}${u.ativo ? '' : ' · inativo'}</div></div>
         <div class="nowrap"><button class="sm" data-pin="${esc(u.nome)}">${ico('lock')} PIN</button> <button class="sm subtle" data-ativo="${esc(u.nome)}" data-v="${u.ativo ? 0 : 1}">${u.ativo ? 'Desativar' : 'Ativar'}</button></div></div>`).join('') : '<p class="muted">Não foi possível listar.</p>'}</div>` : ''}
+    ${S.admin && lsGet('eu', {}).nome_loja !== undefined ? `<div class="card reveal" style="--i:2"><div class="head"><div><h2>Nome da loja</h2><div class="sub">Aparece no menu, na TV e nos relatórios</div></div></div><form id="fLoja" style="display:flex;gap:10px"><input id="cfgLoja" maxlength="60" aria-label="Nome da loja" value="${esc(lsGet('eu', null)?.nome_loja || '')}" placeholder="Ex.: Pet Shop Centro" style="flex:1;min-width:0"><button class="primary">Salvar</button></form></div>` : ''}
+    ${S.admin ? `<div class="card reveal" style="--i:2" id="cartaoCel"><div class="head"><div><h2>Conectar celular</h2><div class="sub">Abra o app StockFlow no celular e leia este código</div></div></div><div id="celCorpo" class="small muted">Verificando o endereço da loja…</div></div>` : ''}
     ${cartaoResp}
   </div>`;
 };
+async function mostraConectar() {
+  const c = $('#celCorpo'); if (!c) return;
+  let p;
+  try { p = await api('/api/ping'); } catch { c.textContent = 'Sem conexão com o servidor agora.'; return; }
+  if (p.api !== 1) { c.textContent = 'O servidor desta loja está numa versão anterior e ainda não aceita o app do celular.'; return; }
+  if (!p.endereco) { c.textContent = 'Esta loja só existe neste computador. Para os celulares entrarem, ela precisa de um servidor com endereço próprio (https).'; return; }
+  c.innerHTML = '<div id="celQr" style="background:#fff;padding:12px;border-radius:12px;width:max-content;max-width:100%" role="img" aria-label="Código para conectar o celular"></div><p style="margin:12px 0 0">Ou digite no celular: <b></b></p>';
+  $('b', c).textContent = p.endereco;
+  try { await Scanner.carregaZxing(); $('#celQr').appendChild(new ZXing.BrowserQRCodeSvgWriter().write(p.endereco, 200, 200)); } catch { $('#celQr').remove(); }
+}
 PAGINAS.config.ligar = () => {
+  mostraConectar();
   const SC = S.setCfg, sgrid = $('#setGrid');
   const nomeBonito = n => n.charAt(0) + n.slice(1).toLowerCase();
   const tem = (g, l, p) => !!(SC.setores[g] && SC.setores[g][l] && SC.setores[g][l].resp.includes(p));
@@ -525,6 +672,11 @@ PAGINAS.config.ligar = () => {
     $$('#faixas input').forEach(i => { faixas[+i.dataset.i][i.dataset.k] = Number(i.value); });
     try { await api('/api/config', { method: 'PUT', body: { faixas, validade_minima: Number($('#valMin').value) } }); toast('Regras salvas', 'ok'); S.resumo = null; rota(); } catch (e) { toast(e.message, 'bad', 5000); }
   });
+  $('#fLoja')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    try { const r = await api('/api/config', { method: 'PUT', body: { nome_loja: $('#cfgLoja').value } }); lsSet('eu', { ...lsGet('eu', {}), nome_loja: r.nome_loja }); $('#nomeLoja').textContent = nomeLoja(); toast('Nome da loja salvo', 'ok'); }
+    catch (er) { toast(er.message, 'bad', 5000); }
+  });
   const imp = $('#importar');
   if (imp) imp.addEventListener('click', async () => {
     const f = $('#arq').files[0];
@@ -554,8 +706,8 @@ PAGINAS.config.ligar = () => {
 
 // ---------- início ----------
 (async () => {
-  for (const [id, ic] of [['logo', 'box'], ['i-geral', 'grid'], ['i-mapa', 'map'], ['i-estoque', 'layers'], ['i-mov', 'clock'], ['i-config', 'sliders'], ['i-coletor', 'scan'], ['i-mais', 'more'], ['i-conferencias', 'clipboard'], ['m-conferencias', 'clipboard'],
-    ['i-tv', 'tv'], ['m-tv', 'tv'], ['m-mov', 'clock'], ['m-config', 'sliders'], ['m-export', 'download'], ['m-sair', 'logout']]) $('#' + id).innerHTML = ico(ic, 22);
+  for (const [id, ic] of [['i-geral', 'grid'], ['i-mapa', 'map'], ['i-estoque', 'layers'], ['i-mov', 'clock'], ['i-config', 'sliders'], ['i-coletor', 'scan'], ['i-mais', 'more'], ['i-conferencias', 'clipboard'], ['m-conferencias', 'clipboard'],
+    ['i-tv', 'tv'], ['m-tv', 'tv'], ['i-planograma', 'layers'], ['m-planograma', 'layers'], ['m-mov', 'clock'], ['m-config', 'sliders'], ['m-export', 'download'], ['m-sair', 'logout']]) $('#' + id).innerHTML = ico(ic, 22);
   $('#atualiza').innerHTML = ico('refresh');
   $('#export').innerHTML = ico('download') + ' Exportar planilha (.xlsx)';
   $('#brief').innerHTML = ico('clock') + ' Briefing do dia';
@@ -596,29 +748,41 @@ PAGINAS.config.ligar = () => {
   document.addEventListener('keydown', e => { if (e.key === 'Escape') fechaMais(); });
   try {
     let eu;
-    try { eu = await api('/api/eu'); lsSet('eu', eu); }
+    try { eu = await api('/api/eu'); }
     catch (e) {
       if (!e.rede || !lsGet('eu', null)) throw e;
       eu = lsGet('eu'); S.offlineInicio = true;                     // sem rede: abre com a identificação guardada; o coletor e as conferências funcionam
       toast('Sem conexão: modo offline. O que você registrar sobe quando a internet voltar.', '', 6000);
     }
+    const anterior = lsGet('eu', null);
+    const pendente = ['fila','confFila','confRondas','confPendCad'].some(k => lsGet(k, []).length);
+    if ((anterior || pendente) && (anterior?.loja || '') !== (eu.loja || '')) {
+      view.innerHTML = '<div class="card"><h2>Este navegador está vinculado a outra loja</h2><p>Use o endereço exclusivo da loja. Preserve os dados locais até conferir e sincronizar a fila na origem.</p></div>';
+      return;
+    }
+    S.loja = eu.loja || '';
+    lsSet('eu', eu);
+    $('#nomeLoja').textContent = nomeLoja();
     S.login = eu.login; S.usuario = eu.usuario; S.admin = !eu.login || eu.usuario?.papel === 'admin';
     S.op = eu.usuario ? eu.usuario.nome : (lsGet('operador', eu.operadores[0] || 'LOCAL'));
-    S.ops = eu.operadores;
+    S.ops = eu.operadores; S.identificado = true;
   } catch (e) { toast(e.rede ? 'Sem conexão com o servidor. Verifique a internet e recarregue.' : 'Não consegui falar com o servidor: ' + e.message, 'bad', 8000); return; }
   $('#meNome').textContent = S.op; $('#avatar').textContent = S.op.slice(0, 1);
   $('#mePapel').textContent = S.login ? (S.admin ? 'Administrador' : 'Operador') : 'Modo local';
   if (S.login) {
-    const sair = async () => { await api('/api/logout', { method: 'POST', body: {}, semRedirect: true }); location.href = '/login'; };
+    const sair = async () => { if (window.SFApp) SFApp.saiu(); else await api('/api/logout', { method: 'POST', body: {}, semRedirect: true }); irPara('/login'); };
     const s = $('#sair'); s.hidden = false; s.innerHTML = ico('logout'); s.addEventListener('click', sair);
     const ms = $('#maisSair'); ms.hidden = false; ms.addEventListener('click', sair);
   }
   $('#atualiza').addEventListener('click', () => { S.resumo = null; rota(); });
   Fila.inicia();
+  if (S.login && lsGet('confFila', []).some(x => !x.autorFila && !x.body?.operador))
+    toast('Há pendências antigas sem operador. Revise a conferência antes de apagar dados do aparelho.', 'bad', 9000);
+  Conferencias.sincronizar();
   api('/api/config').then(x => { lsSet('config', x); setAreas(x.areas); }).catch(() => { const x = lsGet('config', null); if (x) setAreas(x.areas); });
   carregaResumo().catch(() => {});
   if (!location.hash && S.login && !S.admin) location.hash = '#/coletor';   // operador da loja entra direto no coletor
   rota();
 })();
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if (!window.SFApp && !document.documentElement.hasAttribute('data-demo') && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 setInterval(() => { if (!document.hidden && (location.hash === '' || location.hash === '#/geral') && !$('#dlg').open) { S.resumo = null; rota(); } }, 120000);
