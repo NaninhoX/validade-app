@@ -11,7 +11,7 @@ test('letra legível em todas as cores que o mapa pinta', () => {
   const cores = [f.RISCO, f.OCUP].flatMap(r => Array.from({ length: 101 }, (_, i) => f.rampa(r, i / 100)));
   cores.push(...[...require('../lib/rules').FAIXAS_PADRAO.map(x => x.cor), '#7c6bd6', '#94a3b8'].map(f.hex));
   const pior = Math.min(...cores.map(contraste));
-  assert.ok(pior >= 4.2, 'pior contraste: ' + pior.toFixed(2));   // letra é negrito; antes havia cor com 2,09
+  assert.ok(pior >= 4.5, 'pior contraste: ' + pior.toFixed(2));   // letra é negrito; antes havia cor com 2,09
   assert.equal(f.tinta(f.hex('#0a58d6')), '#ffffff'); assert.equal(f.tinta(f.hex('#f3d25c')), '#14161a');
   console.log('# pior contraste ' + pior.toFixed(2));
 });

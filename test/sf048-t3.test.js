@@ -23,16 +23,16 @@ const resposta = (status, corpo) => async () => ({ ok: status < 300, status, hea
 const semRede = async () => { throw new TypeError('Failed to fetch'); };
 
 async function abre(ls, fetch, app = true) {
-  const location = { pathname: '/', hash: '#/coletor', search: '', href: '/', protocol: 'http:' };
+  const location = { reload() { this.recarregou = true; }, replace(p) { this.href = p; }, pathname: '/', hash: '#/coletor', search: '', href: '/', protocol: 'http:' };
   const window = { addEventListener() {}, ...(app ? { SFApp: { pagina: p => p, saiu() {} } } : {}) };
   const S = {};
   vm.runInNewContext(CODIGO, { navigator: { onLine: true }, innerHeight: 740, innerWidth: 360, Event: class { constructor(t) { this.type = t; } },
     window, SFApp: window.SFApp, location, S, fetch, AbortController, encodeURIComponent,
-    setTimeout: ok => setImmediate(ok), clearTimeout() {},
+    setTimeout: (ok, ms) => ms >= 15000 ? 0 : setImmediate(ok), clearTimeout() {},
     localStorage: { getItem: k => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => ls.set(k, String(v)), removeItem: k => ls.delete(k) },
     document: { documentElement: { dataset: {}, classList: elemento() }, addEventListener() {}, dispatchEvent() {} },
     $: () => elemento(), $$: () => [], view: {}, ico: () => '', html: elemento(), toast() {}, aplicaDens() {}, alternaMais() {}, fechaMais() {}, rota() {}, aquece() {}, setAreas() {},
-    carregaResumo: async () => {}, Fila: { inicia() {}, atualiza() {} }, Conferencias: { sincronizar() {} }, history: {},
+    carregaResumo: async () => {}, Fila: { inicia() { S.fila = true; }, atualiza() {} }, Conferencias: { sincronizar() { S.sincronizou = true; } }, history: {},
   });
   for (let i = 0; i < 50; i++) await new Promise(setImmediate);
   return { S, location };
@@ -82,4 +82,36 @@ test('401 sem identificação guardada não cria vínculo de loja', async () => 
   const a = await abre(ls, RECUSA, false);
   assert.match(a.location.href, /^\/login\?volta=/);
   assert.equal(ls.has('eu'), false);
+});
+
+function instalado() {
+  const ls = aparelho();
+  ls.set('sf:loja', EU.loja);
+  ls.set('sf:sessao', 'teste');
+  return ls;
+}
+test('SF-054: abre antes da rede e só inicia as filas com a mesma identidade', async () => {
+  let solta;
+  const espera = new Promise(ok => { solta = ok; });
+  const { S } = await abre(instalado(), async () => { await espera; return resposta(200, EU)(); });
+  assert.equal(S.op, EU.usuario.nome);
+  assert.ok(!S.fila && !S.sincronizou);
+  solta();
+  assert.equal(await S.confirmando, true);
+  assert.ok(S.fila && S.sincronizou);
+});
+for (const [caso, servidor, destino] of [
+  ['mudou papel', resposta(200, { ...EU, usuario: { ...EU.usuario, papel: 'admin' } }), 'reload'],
+  ['mudou pessoa', resposta(200, { ...EU, usuario: { ...EU.usuario, nome: 'BIA' } }), 'reload'],
+  ['mudou loja', resposta(200, { ...EU, loja: 'sul' }), '/conectar'],
+  ['recusa', RECUSA, '/login'],
+  ['sem rede', semRede, '/'],
+]) test('SF-054: não envia pendências quando ' + caso, async () => {
+  const ls = instalado(), { S, location } = await abre(ls, servidor);
+  assert.ok(!S.fila && !S.sincronizou);
+  if (destino === 'reload') assert.ok(location.recarregou);
+  else assert.equal(location.href.split('?')[0].replace('.html',''), destino);
+  if (caso === 'recusa') assert.ok(eu(ls).encerrada);
+  if (caso === 'sem rede') assert.equal(S.op, EU.usuario.nome);
+  intactos(ls);
 });

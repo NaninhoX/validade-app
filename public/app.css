@@ -215,7 +215,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .gon.sel { outline: 3px solid var(--accent); outline-offset: 3px; z-index: 6; }
 .gon.vazia { background: repeating-linear-gradient(135deg, var(--heat-empty) 0 8px, transparent 8px 16px); border-style: dashed; color: var(--faint); }
 .gon .n { font: 700 22px/1 var(--font-display); letter-spacing: -.03em; }
-.gon .t { font-size: 11px; font-weight: 600; opacity: .92; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.gon .t { font-size: 11px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
 .gon .tag { position: absolute; top: -9px; right: -7px; background: var(--bad); color: #fff; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
 .gon.edit { cursor: grab; outline: 1.5px dashed var(--accent); outline-offset: 2px; }
 .gon.edit:active { cursor: grabbing; }
@@ -367,7 +367,7 @@ dialog menu { display: flex; gap: 8px; justify-content: flex-end; margin: 20px 0
 
 #voltar svg { transform: rotate(180deg); }
 .nav:active { transform: scale(.96); }
-.gon .r, .gt .r { font-size: 10.5px; font-weight: 600; opacity: .85; margin-top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gon .r, .gt .r { font-size: 10.5px; font-weight: 600; margin-top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gon .r { padding: 0 6px; }
 .resp-row { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .resp-row > b { font: 700 18px var(--font-display); text-align: center; }
@@ -1051,6 +1051,16 @@ dialog::backdrop { backdrop-filter: blur(3px); animation: fade .25s; }
 .sf-entrada,.sf-filtros,.sf-missoes article,.sf-missoes .head { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .sf-entrada,.sf-filtros { margin-bottom:16px; }
 .sf-entrada a { font-weight:600; }
+/* assistente: prioridades no painel e uma linha no Coletor. A altura é reservada para a tela não pular quando a resposta chega. */
+.assist { margin-bottom:16px; } .assist .assist-topo { margin:0; justify-content:space-between; flex-wrap:nowrap; } .assist-topo a { display:inline-flex; align-items:center; min-height:var(--toque, 44px); font-size:14px; }
+.assist-corpo { min-height:196px; } .assist h2 { margin:0; }
+.assist-lista { list-style:none; margin:4px 0 0; padding:0; } .assist-lista li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; }
+.assist-lista li + li { border-top:1px solid var(--line); } .assist-txt { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; }
+.assist-motivo { display:flex; align-items:center; gap:6px; font-weight:600; font-size:13px; } .assist-motivo svg { width:16px; height:16px; flex:none; } .assist-motivo.retirar { color:var(--bad); }
+.assist :is(.btn, button), .assist-linha :is(.btn, button) { min-width:var(--toque, 44px); min-height:var(--toque, 44px); flex:none; display:inline-flex; align-items:center; justify-content:center; }
+.assist-linha { display:flex; align-items:center; gap:8px; min-height:60px; margin:10px 0; padding:4px 4px 4px 12px; border:1px solid var(--line); border-radius:var(--r); background:var(--surface); }
+.assist-l-txt { flex:1; min-width:0; } .assist-l-txt b, .assist-l-txt .muted { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .assist-l-txt b { font-size:14px; }
+.assist-linha .assist-dobra { background:none; border:0; color:var(--muted); } .assist-linha .assist-abre { flex:1; background:none; border:0; justify-content:flex-start; padding:0; font-weight:600; }
 .painel-pref { border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); padding: 0 12px; margin: 0 0 16px; }
 .painel-pref summary { cursor: pointer; min-height: var(--toque, 44px); padding: 10px 0; font-weight: 600; }
 .painel-pref-controles { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }

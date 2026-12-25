@@ -71,13 +71,13 @@ const Memoria = (() => {
       const texto = JSON.stringify(d ?? null);
       if (g.vindo === vindo) { g.vindo = null; if (texto.length < 1500000) { g.texto = texto; g.quando = ida; } else guardadas.delete(path); }
       return texto;
-    }, e => { if (g.vindo === vindo) g.vindo = null; throw e; });
+    }, e => { if (g.vindo === vindo) { g.vindo = null; if (e.status === 403) guardadas.delete(path); } throw e; });
     g.vindo = vindo;
     return vindo;
   }
   async function le(path, opts) {
     const g = guardadas.get(path);
-    if (g?.texto && !tela.nova) { if (Date.now() - g.quando > 5000) tela.usou.set(path, g.texto); return JSON.parse(g.texto); }
+    if (g?.texto && !tela.nova) { if (tela.conferir || Date.now() - g.quando > 5000) tela.usou.set(path, g.texto); return JSON.parse(g.texto); }
     return JSON.parse(await (g?.vindo && !tela.nova ? g.vindo : busca(path, opts)));
   }
   return {
@@ -88,6 +88,9 @@ const Memoria = (() => {
 })();
 
 async function api(path, opts = {}) {
+  if (typeof S !== 'undefined' && S.confirmando && path !== '/api/eu' && path !== '/api/logout') {
+    if (!await S.confirmando) throw Object.assign(new Error('Aguardando confirmação da sessão.'), { rede: true });
+  }
   const consulta = (opts.method || 'GET') === 'GET';
   if (consulta && !opts.direto && Memoria.montando()) return Memoria.le(path, opts);
   const bin = opts.body instanceof ArrayBuffer;

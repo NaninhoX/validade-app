@@ -9,7 +9,10 @@ const ListaNota = (() => {
     r.readAsDataURL(f);
   });
 
+  // A autorização guardada no cache pode ser de outra conta.
+  const pode = c => S.admin || (S.op === c.operador && c.pode_finalizar !== false);
   function abre({ conferencia, recarrega }) {
+    if (!pode(conferencia)) return;
     const inp = document.createElement('input');
     inp.type = 'file'; inp.multiple = true; inp.accept = '.xlsx,.csv,.txt,.xml,text/csv,text/plain,text/xml,application/xml';
     inp.addEventListener('change', async () => {
@@ -55,5 +58,5 @@ const ListaNota = (() => {
     dlg.showModal();
   }
 
-  return { abre };
+  return { abre, pode };
 })();

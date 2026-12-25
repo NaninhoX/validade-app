@@ -55,7 +55,13 @@ const Conferencias = (() => {
   const salvaPendCad = l => localStorage.setItem('confPendCad', JSON.stringify(l));
   const recusadas = () => lsGet('confRecusadas', []);
   const salvaRecusadas = l => localStorage.setItem('confRecusadas', JSON.stringify(l));
-  const pendDe = id => pendCad().filter(o => mesmaConf(o.conf, id));
+  const cidDe = o => decodeURIComponent(String(o.url).split('/').pop());
+  const naLinha = (x, o) => mesmaConf(x.conf, o.conf) && !!x.body && x.body.client_id === cidDe(o);
+  // a correção (PUT) que espera resposta, só a de quem está mexendo: a de outra pessoa nunca entra
+  const correcaoDe = (l, o) => l.findIndex(x => x.metodo === 'PUT' && naLinha(x, o) && !alheia(x, autor(o)));
+  // com a remoção da linha na fila não se pergunta mais; a correção só sai do aparelho quando o servidor aceitar a remoção
+  const cancelada = p => p.metodo === 'PUT' && fila().some(o => o.metodo === 'DELETE' && naLinha(p, o) && !alheia(p, autor(o)));
+  const pendDe = id => pendCad().filter(o => mesmaConf(o.conf, id) && !cancelada(o));
   const recusadasDe = id => recusadas().filter(x => mesmaConf(x.o.conf, id));
   const pendSemCad = id => pendDe(id).filter(o => !o.decisao);          // produto sem cadastro
   const pendDecide = id => pendDe(id).filter(o => o.decisao);             // lote que não bate com o do app: espera a decisão
@@ -71,14 +77,49 @@ const Conferencias = (() => {
     lsSet('confIndex', ix.slice(0, 40));
   }
 
+  // Outra edição de uma linha cuja correção espera a resposta. Devolve true (a edição ficou guardada na correção),
+  // false (segue para o servidor) ou 'trocada' (a fila mudou: ler de novo).
+  function juntaNaCorrecao(o, l, i) {
+    const p = l[i];
+    if (o.body.edicao_id && o.body.edicao_id === p.body.edicao_id) {       // é ela mesma: já está guardada, ou é a resposta dela a caminho
+      if (!o.body.modo) return true;
+      l.splice(i, 1); salvaPendCad(l); return false;
+    }
+    // só vale o que a pessoa mudou no que estava vendo; o resto continua como na correção que espera
+    const antes = o.antes || p.body, muda = k => o.body[k] !== undefined && String(o.body[k] || '') !== String(antes[k] || '');
+    const qtd = muda('qtd') ? o.body.qtd : p.body.qtd, campos = ['lote', 'validade', 'endereco'].filter(muda);
+    if (!campos.length) {                                                  // só a quantidade: a pergunta continua valendo
+      if (p.decisao.total !== undefined) p.decisao.total += qtd - p.body.qtd;
+      p.body.qtd = qtd; salvaPendCad(l); return true;
+    }
+    // lote, validade ou endereço novo: a decisão antiga não vale mais, e o servidor pergunta de novo
+    const { modo, lote_id, ...body } = p.body;
+    Object.assign(body, { qtd, edicao_id: o.body.edicao_id, qtd_vista: p.body.qtd_vista ?? o.body.qtd_vista, operador: o.body.operador });
+    for (const k of campos) body[k] = o.body[k];
+    const f = fila(), j = f.findIndex(x => x.filaId === o.filaId);
+    f[j] = { ...o, body, antes: undefined }; salvaFila(f);                 // primeiro grava o destino, depois tira da origem
+    l.splice(i, 1); salvaPendCad(l);
+    return 'trocada';
+  }
+
+  // Edição de linha: entra na fila e, se há correção esperando, junta já (a pergunta pode ser respondida antes de a fila andar).
+  function corrige(o) {
+    empilha(o);
+    const f = fila(), novo = f.at(-1);
+    if (o.metodo !== 'PUT' || correcaoDe(pendCad(), novo) < 0 || f.slice(0, -1).some(x => x.metodo !== 'POST' && mesmaConf(x.conf, o.conf) && cidDe(x) === cidDe(o))) return;
+    try { if (aplicaNaPend(novo) === true) confirmaEnvio(novo); }
+    catch { toast('Não foi possível juntar a correção agora. Ela continua guardada neste aparelho.', 'bad', 6000); }
+  }
+
   // editar ou remover uma leitura que ainda espera cadastro acontece na própria lista de espera (o servidor ainda não a conhece)
   function aplicaNaPend(o) {
     if (o.metodo === 'POST') return false;
-    const cid = decodeURIComponent(String(o.url).split('/').pop());
-    const l = pendCad(), i = l.findIndex(x => mesmaConf(x.conf, o.conf) && x.body && x.body.client_id === cid);
+    const l = pendCad(), meu = correcaoDe(l, o);
+    if (meu >= 0) return o.metodo === 'PUT' && juntaNaCorrecao(o, l, meu);
+    const i = l.findIndex(x => x.metodo === 'POST' && naLinha(x, o));
     if (i < 0) return false;
     // todas as leituras em espera da mesma linha (mesmo EAN/lote/validade/endereço) valem juntas
-    const b0 = l[i].body, mesma = x => mesmaConf(x.conf, o.conf) && x.body && ['ean', 'lote', 'validade', 'endereco'].every(k => (x.body[k] || '') === (b0[k] || ''));
+    const b0 = l[i].body, mesma = x => x.metodo === 'POST' && mesmaConf(x.conf, o.conf) && x.body && ['ean', 'lote', 'validade', 'endereco'].every(k => (x.body[k] || '') === (b0[k] || ''));
     const de = donos(l.filter(mesma), autor(o));
     if (de) { toast(`A linha não foi alterada: há leitura de ${de} em espera.`, 'bad', 7000); return true; }
     if (o.metodo === 'DELETE') { for (let j = l.length - 1; j >= 0; j--) if (mesma(l[j])) l.splice(j, 1); }
@@ -109,6 +150,7 @@ const Conferencias = (() => {
   }
 
   async function drena() {
+    if (typeof S !== 'undefined' && S.confirmando) return;
     if (typeof S === 'undefined' || !S.identificado || !S.op || !navigator.onLine) return;
     if (navigator.locks) return navigator.locks.request('stockflow-conf', { ifAvailable: true }, lock => lock && enviaFila());
     return enviaFila();
@@ -123,7 +165,8 @@ const Conferencias = (() => {
         // Uma pessoa não pode fechar uma conferência que ainda tem leituras de outra conta na frente.
         const o = f.find((x, i) => minha(x) && !f.slice(0, i).some(y => mesmaConf(y.conf, x.conf)));
         if (!o) break;
-        if (aplicaNaPend(o)) { confirmaEnvio(o); continue; }
+        const junta = aplicaNaPend(o);
+        if (junta) { if (junta === true) confirmaEnvio(o); continue; }
         if (String(o.url).endsWith('/fechar') && esperando(o.conf).some(cid => !(o.cientes || []).includes(cid))) {
           reabre(o.conf); confirmaEnvio(o);
           toast('A conferência continua aberta: há leitura esperando cadastro, decisão ou revisão. Resolva e feche de novo.', 'bad', 7000);
@@ -144,6 +187,7 @@ const Conferencias = (() => {
           const r = await api(url, { method: o.metodo, body: o.body, tentativas: 0, operadorFila: autor(o), semRedirect: true });
           Fila.sessao?.(false);
           if (o.criar) { const m = mapaIds(); m[o.conf] = r.id; localStorage.setItem('confMapa', JSON.stringify(m)); }
+          if (o.metodo === 'DELETE') { const l = pendCad(), resto = l.filter(p => !(p.metodo === 'PUT' && naLinha(p, o) && !alheia(p, autor(o)))); if (resto.length < l.length) salvaPendCad(resto); }
           confirmaEnvio(o);
           if (ativo && mesmaConf(ativo.id, o.conf)) {
             if (r.nome && o.body && o.body.ean) { ativo.nomes[o.body.ean] = r.nome; ativo.rows.filter(x => x.ean === o.body.ean).forEach(x => { x.nome = r.nome; }); }
@@ -161,6 +205,9 @@ const Conferencias = (() => {
             const l = pendCad(); l.push(o); salvaPendCad(l);
           } else if (e.status === 409 && e.dados && e.dados.pergunta && o.metodo === 'POST') {   // Validade: o lote não bate com o do app, espera a decisão
             const l = pendCad(); l.push({ ...o, decisao: e.dados }); salvaPendCad(l);
+          } else if (e.status === 409 && e.dados && e.dados.pergunta && o.ean) {   // corrigiu o lote de uma linha: mesma pergunta, a linha fica como estava até a resposta
+            const l = pendCad(); l.push({ ...o, body: { ...o.body, ean: o.ean, client_id: decodeURIComponent(o.url.split('/').pop()) }, decisao: e.dados }); salvaPendCad(l);
+            if (ativo && mesmaConf(ativo.id, o.conf)) setTimeout(decidePendentes, 0);
           } else {
             const l = recusadas(); l.push({ o, motivo: e.message, em: agoraLoja() }); salvaRecusadas(l);
             toast(e.message, 'bad', 6000);
@@ -193,7 +240,7 @@ const Conferencias = (() => {
       if (!r) continue;
       try {
         let ean2 = ean;
-        if (r.tipo === 'mesmo') await api('/api/produtos/vincular', { method: 'POST', body: { de: ean, para: r.para, alias: true } });
+        if (r.tipo === 'mesmo') await api('/api/produtos/codigo-novo', { method: 'POST', operadorFila: op(), body: { de: ean, para: r.para, alias: true } });
         else if (r.tipo === 'erro') ean2 = r.para;
         const resto = [];
         for (const o of pendCad()) {
@@ -216,17 +263,17 @@ const Conferencias = (() => {
   async function decidePendentes() {
     const a = ativo;
     if (!a) return;
-    const chave = o => [o.body.ean, o.body.lote || '', o.body.validade || '', o.body.endereco || ''].join('|');
+    const chave = o => [o.body.ean, o.body.lote || '', o.body.validade || '', o.body.endereco || '', o.metodo === 'PUT' ? o.body.client_id : ''].join('|');
     const minhas = () => pendDecide(a.id).filter(o => !alheia(o));
     for (const k of [...new Set(minhas().map(chave))]) {
       const primeira = minhas().find(o => chave(o) === k);
       if (!primeira) continue;
-      const total = minhas().filter(o => chave(o) === k).reduce((s, o) => s + (o.body.qtd || 1), 0);
-      const r = await CadProduto.decide({ nome: nomeDe(primeira.body.ean), dados: { ...primeira.decisao, total } });
+      const total = minhas().filter(o => chave(o) === k).reduce((s, o) => s + (o.metodo === 'PUT' ? o.decisao.total ?? o.body.qtd : o.body.qtd || 1), 0);
+      const r = await CadProduto.decide({ nome: nomeDe(primeira.body.ean), dados: { ...primeira.decisao, total, correcao: primeira.metodo === 'PUT' } });
       if (!r) continue;
       const resto = [];
       for (const o of pendCad()) {
-        if (!(mesmaConf(o.conf, a.id) && o.decisao && chave(o) === k && !alheia(o))) { resto.push(o); continue; }
+        if (!(mesmaConf(o.conf, a.id) && o.decisao && chave(o) === k && !alheia(o) && !cancelada(o))) { resto.push(o); continue; }
         const { decisao, ...op } = o;
         op.body = { ...op.body, modo: r.modo, lote_id: r.lote_id }; empilha(op);
       }
@@ -235,7 +282,7 @@ const Conferencias = (() => {
     await drena();
   }
   // O estoque mudou depois da leitura: reenviar a mesma leitura seria recusado sempre.
-  const venceu = x => /(saldo|lote|layout da loja) mudou|layout da loja moveu/i.test(x.motivo || '');
+  const venceu = x => /^a linha mudou|(saldo|lote|layout da loja) mudou|layout da loja moveu/i.test(x.motivo || '');
   const tentaRecusadas = () => { const a = ativo; if (!a) return; const resto = []; for (const x of recusadas()) { if (mesmaConf(x.o.conf, a.id) && !venceu(x) && !alheia(x.o)) empilha(x.o); else resto.push(x); } salvaRecusadas(resto); drena(); };
   const descartaRecusadas = () => {
     const a = ativo; if (!a) return;
@@ -323,7 +370,7 @@ const Conferencias = (() => {
       ${c.tipo === 'RONDA' ? `<div class="callout" style="margin-bottom:14px">${ico('info')}<div>Resumo da ronda do dia${c.obs ? ': ' + esc(c.obs) : ''}. Mostra o que foi contado; “sistema” é o saldo antes da contagem. Somente leitura.</div></div>` : ''}
       ${editavel ? `
       ${eEnd ? `<div class="f-wrap"><label class="f" for="cfEnd">Endereço (opcional)</label><div class="in"><input id="cfEnd" autocomplete="off" autocapitalize="characters" aria-describedby="cfDicaEnd cfEstadoEnd" placeholder="ex.: 1-A-1" value="${esc(c.endereco || '')}"><button class="cam" id="cfCamEnd" aria-label="Ler etiqueta do endereço">${ico('camera', 24)}</button></div><p id="cfDicaEnd" class="xs muted cf-end-ajuda">Use a etiqueta ou o código do mapa (gôndola, lado e módulo). Pontas e pallets dependem da estrutura. Um endereço antigo pode precisar ser localizado no mapa antes de corrigir.</p><p id="cfEstadoEnd" class="xs cf-end-estado" role="status" aria-live="polite"></p></div>` : ''}
-      ${c.tipo === 'RECEBIMENTO' || c.tipo === 'CONTAGEM' ? `<div class="cf-lista-nota"><button class="sm" id="cfCarrega">${ico('upload')} Carregar a lista da nota ou da contagem</button><button class="sm" id="cfChave">${ico('camera')} Bipar a chave da nota</button>
+      ${ListaNota.pode(c) && (c.tipo === 'RECEBIMENTO' || c.tipo === 'CONTAGEM') ? `<div class="cf-lista-nota"><button class="sm" id="cfCarrega">${ico('upload')} Carregar a lista da nota ou da contagem</button><button class="sm" id="cfChave">${ico('camera')} Bipar a chave da nota</button>
         <div class="xs muted" style="margin-top:6px">Planilha, CSV, TXT ou XML da NF-e. Cada produto fica laranja até chegar na quantidade, verde quando bate e vermelho quando passa.</div></div>` : ''}
       <div class="f-wrap"><label class="f" for="cfEan">Código de barras (EAN)</label>
         <div class="in"><input id="cfEan" inputmode="numeric" autocomplete="off" placeholder="bipe ou use a câmera"><button class="cam" id="cfCam" aria-label="Ler código pela câmera">${ico('camera', 24)}</button></div>
@@ -641,9 +688,9 @@ const Conferencias = (() => {
     if (linha && linhaDeOutro(linha)) return false;
     a.histo.pop();
     if (!linha) return false;
-    const nova = linha.qtd - h.n;
+    const vista = linha.qtd, nova = vista - h.n;
     if (nova <= 0) { a.rows = a.rows.filter(x => x !== linha); empilha({ conf: a.id, metodo: 'DELETE', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(linha.cid)}`, body: undefined }); }
-    else { linha.qtd = nova; linha.t = Date.now(); empilha({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(linha.cid)}`, body: { qtd: nova, operador: op() } }); }
+    else { linha.qtd = nova; linha.t = Date.now(); corrige({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(linha.cid)}`, ean: linha.ean, antes: { qtd: vista }, body: { qtd: nova, operador: op(), edicao_id: uuid(), qtd_vista: vista } }); }
     const ant = a.histo[a.histo.length - 1];
     const l2 = ant && a.rows.find(r => chaveLinha(r) === chaveLinha(ant.k));
     a.ultimo = l2 ? { ...ant.k, total: l2.qtd } : null;
@@ -654,14 +701,17 @@ const Conferencias = (() => {
   async function editaLinha(cid) {
     const a = ativo, r = a.rows.find(x => x.cid === cid);
     if (!r || linhaDeOutro(r)) return;
-    const campos = [{ id: 'qtd', label: 'Quantidade', valor: r.qtd, inputmode: 'numeric' }];
-    if (a.c.tipo === 'VALIDADE') campos.push({ id: 'lote', label: 'Lote', valor: r.lote || '' }, { id: 'validade', label: 'Validade', valor: brData(r.validade) });
-    if (a.c.tipo !== 'RECEBIMENTO') campos.push({ id: 'endereco', label: 'Endereço (opcional)', valor: r.endereco || '' });
-    const d = await dialogo({ titulo: r.nome || r.ean, sub: 'Corrigir esta linha', campos, ok: 'Salvar' });
+    // com uma correção sua esperando resposta, o formulário mostra o que foi pedido nela
+    const vista = r.qtd, pend = pendCad()[correcaoDe(pendCad(), { conf: a.id, url: encodeURIComponent(cid), autorFila: op() })];
+    const v0 = pend ? { ...r, ...pend.body } : r, antes = { qtd: v0.qtd, lote: v0.lote, validade: v0.validade, endereco: v0.endereco };
+    const campos = [{ id: 'qtd', label: 'Quantidade', valor: v0.qtd, inputmode: 'numeric' }];
+    if (a.c.tipo === 'VALIDADE') campos.push({ id: 'lote', label: 'Lote', valor: v0.lote || '' }, { id: 'validade', label: 'Validade', valor: brData(v0.validade) });
+    if (a.c.tipo !== 'RECEBIMENTO') campos.push({ id: 'endereco', label: 'Endereço (opcional)', valor: v0.endereco || '' });
+    const d = await dialogo({ titulo: r.nome || r.ean, sub: pend ? 'Esta linha tem uma correção esperando a sua resposta' : 'Corrigir esta linha', campos, ok: 'Salvar' });
     if (!d) return;
     const qtd = Number(d.qtd);
     if (!Number.isInteger(qtd) || qtd < 1) { toast('Quantidade inválida', 'bad'); return; }
-    const body = { qtd, operador: op() };
+    const body = { qtd, operador: op(), edicao_id: uuid(), qtd_vista: vista };
     if (a.c.tipo === 'VALIDADE') {
       const v = parseData(d.validade); if (!v) { toast('Validade inválida', 'bad'); return; }
       body.lote = d.lote.trim().toUpperCase() || 'S/L'; body.validade = v;
@@ -672,7 +722,7 @@ const Conferencias = (() => {
       body.endereco = e;
     }
     Object.assign(r, { qtd, lote: body.lote ?? r.lote, validade: body.validade ?? r.validade, endereco: body.endereco !== undefined ? (body.endereco || null) : r.endereco, t: Date.now() });
-    empilha({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(cid)}`, body });
+    corrige({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(cid)}`, body, ean: r.ean, antes });
     desenha(); drena();
   }
 
@@ -859,10 +909,11 @@ const Conferencias = (() => {
         const gi = e.target.closest('.gi');
         if (gi) {
           const r = a.rows.find(x => x.cid === gi.dataset.c); if (!r || linhaDeOutro(r)) return;
-          abreForm(`<div class="gav-fn">${esc(r.nome || r.ean)}<small>corrigir a quantidade desta linha</small></div><div class="gav-fc"><label>Quantidade<input id="gfQ" inputmode="numeric" value="${r.qtd}"></label></div><div class="gav-fb"><button data-x>Cancelar</button><button class="primary" data-ok>Salvar</button></div>`,
+          const vista = r.qtd, pend = pendCad()[correcaoDe(pendCad(), { conf: a.id, url: encodeURIComponent(r.cid), autorFila: op() })], mostrada = pend ? pend.body.qtd : vista;
+          abreForm(`<div class="gav-fn">${esc(r.nome || r.ean)}<small>corrigir a quantidade desta linha</small></div><div class="gav-fc"><label>Quantidade<input id="gfQ" inputmode="numeric" value="${mostrada}"></label></div><div class="gav-fb"><button data-x>Cancelar</button><button class="primary" data-ok>Salvar</button></div>`,
             form => {
               const q = Number($('#gfQ', form).value); if (!Number.isInteger(q) || q < 1) { toast('Quantidade inválida', 'bad', 2500); return false; }
-              r.qtd = q; r.t = Date.now(); a.histo = []; empilha({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(r.cid)}`, body: { qtd: q, operador: op() } }); desenha(); drena(); resumo();
+              r.qtd = q; r.t = Date.now(); a.histo = []; corrige({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(r.cid)}`, ean: r.ean, antes: { qtd: mostrada }, body: { qtd: q, operador: op(), edicao_id: uuid(), qtd_vista: vista } }); desenha(); drena(); resumo();
             }, () => {});
           $('#gfQ', g).focus(); $('#gfQ', g).select();
         }
@@ -975,6 +1026,7 @@ const Conferencias = (() => {
   const rondasPend = () => lsGet('confRondas', []);
   let enviandoRondas = false;
   async function enviaRondas() {
+    if (typeof S !== 'undefined' && S.confirmando) return;
     if (enviandoRondas) return;
     enviandoRondas = true;
     try {

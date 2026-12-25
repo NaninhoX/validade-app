@@ -36,7 +36,7 @@ Aprender.secao({
   id: 'chaves', ordem: 900, admin: true, titulo: 'O que está ligado', sub: 'Desligar não apaga o que já foi registrado.',
   html: async () => {
     const v = await api('/api/ciclo');
-    const nomes = { diario: ['Registrar as previsões da ronda', 'Anota o que o app esperava e o que se achou.'], alarme: ['Conferir a integridade todo dia', 'Avisa se saldo, aviso ou retirada não fecharem.'],
+    const nomes = { ...('assistente' in v ? { assistente: ['Mostrar o que fazer primeiro', 'As prioridades aparecem no painel e no Coletor. Desligado, tudo continua funcionando.'] } : {}), diario: ['Registrar as previsões da ronda', 'Anota o que o app esperava e o que se achou.'], alarme: ['Conferir a integridade todo dia', 'Avisa se saldo, aviso ou retirada não fecharem.'],
       vagacega: ['Endereço surpresa na ronda', 'Cerca de um em cada dez endereços é sorteado. O tamanho só muda com a sua aprovação.'], disputa: ['Testar uma regra nova de ronda', 'Só começa quando você abrir um teste.'],
       ensaio: ['Comparar dois descontos', 'O preço continua sendo decisão sua.'], validade: ['Perguntar quando a validade fugir do normal', 'Aparece na entrada de mercadoria.'],
       tempo: ['Montar a ronda pelo tempo disponível', 'Usa o tempo médio da loja, nunca o de uma pessoa.'], pergunta: ['Uma pergunta por dia', 'Aparece no Coletor e pode ser ignorada.'], rede: ['Trocar regras com outras lojas', 'Só pesos de regra, por arquivo, com consentimento.'] };

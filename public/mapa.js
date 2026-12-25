@@ -18,7 +18,13 @@ const Mapa = (() => {
   // letra clara ou escura, a que tiver mais contraste com a cor (a cor em si não muda: é a da legenda)
   const luz = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const LUZ_ESCURA = luz([20, 22, 26]);
-  const tinta = c => { const l = luz(c); return (l + 0.05) / (LUZ_ESCURA + 0.05) >= 1.05 / (l + 0.05) ? '#14161a' : '#ffffff'; };
+  const tinta = c => {
+    const l = luz(c) + .05;
+    const escura = l / (LUZ_ESCURA + .05), clara = 1.05 / l;
+    if (Math.max(escura, clara) < 4.5) return '#000000';
+    return escura >= clara ? '#14161a' : '#ffffff';
+  };
+  const valorMapa = g => g.sem_preco === g.lotes && g.lotes ? 'sem preço' : brl(g.valor);
 
   const METRICAS = {
     risco: { nome: 'Risco', desc: 'valor em estoque que já está em alerta ou vencido', ramp: RISCO, leg: ['sem risco', 'alto risco'] },
@@ -1080,7 +1086,7 @@ const Mapa = (() => {
         const cel = e.target.closest('.mp-cel[data-chave]');
         const c = d && cel ? d.celulas.find(x => x.chave === cel.dataset.chave) : null;
         if (c) tip.innerHTML = tipCelula(id, c, r);
-        else tip.innerHTML = d ? `<b>${esc(rotuloG(id))}</b>${r ? ' · ' + esc(r) : ''}<br>${d.lotes} lotes · ${int(d.qtd)} itens<br>Valor ${brl(d.valor)}<br>${d.risco ? 'Em risco ' + brl(d.risco) + '<br>' : ''}Pior: ${esc(d.pior || '—')}${d.nunca_contada ? '<br>Nunca conferida' : d.dias_sem_ronda !== null ? '<br>Conferida há ' + d.dias_sem_ronda + ' d' : ''}` : `<b>${esc(rotuloG(id))}</b><br>sem estoque`;
+        else tip.innerHTML = d ? `<b>${esc(rotuloG(id))}</b>${r ? ' · ' + esc(r) : ''}<br>${d.lotes} lotes · ${int(d.qtd)} itens<br>Valor ${valorMapa(d)}<br>${d.risco ? 'Em risco ' + brl(d.risco) + '<br>' : ''}Pior: ${esc(d.pior || '—')}${d.nunca_contada ? '<br>Nunca conferida' : d.dias_sem_ronda !== null ? '<br>Conferida há ' + d.dias_sem_ronda + ' d' : ''}` : `<b>${esc(rotuloG(id))}</b><br>sem estoque`;
         tip.style.left = Math.min(innerWidth - 250, e.clientX + 16) + 'px'; tip.style.top = (e.clientY + 16) + 'px'; tip.classList.add('on');
       });
       el.addEventListener('mouseleave', () => tip.classList.remove('on'));
@@ -1234,7 +1240,7 @@ const Mapa = (() => {
         ${c.itens.map(it => `<div class="item"><span class="dot" style="--c:${esc(it.cor)}"></span><div style="min-width:0"><div class="pname" style="font-size:13px">${esc(it.nome || it.ean)}</div><div class="xs muted">lote ${esc(it.lote)} · vence ${brData(it.validade)} (${it.dias}d)${it.desconto ? ' · oferta ' + it.desconto + '%' : ''}</div></div><div style="text-align:right">${pill(it.status, it.cor)}<div class="xs muted" style="margin-top:3px">${it.qtd} un</div></div></div>`).join('')}</div>`;
     }
     return `<div class="card drawer">
-      <div class="head" style="margin-bottom:10px"><div><h2 style="font-size:20px">${esc(rotuloG(g.id))}</h2><div class="sub">${g.lotes ? `${g.lotes} lotes · ${int(g.qtd)} itens · ${brl(g.valor)}` : 'sem estoque cadastrado'}</div></div>
+      <div class="head" style="margin-bottom:10px"><div><h2 style="font-size:20px">${esc(rotuloG(g.id))}</h2><div class="sub">${g.lotes ? `${g.lotes} lotes · ${int(g.qtd)} itens · ${valorMapa(g)}` : 'sem estoque cadastrado'}</div></div>
         <button class="icon subtle" id="fecha" aria-label="Fechar">${ico('x')}</button></div>
       ${g.risco ? `<div class="callout warn" style="margin-bottom:12px">${ico('flame')}<div><b>${brl(g.risco)}</b> em risco${g.vencidos ? ` · <b>${g.vencidos}</b> vencido${g.vencidos > 1 ? 's' : ''}` : ''}${g.nunca_contada ? ' · endereços ainda sem conferência' : g.dias_sem_ronda > 7 ? ` · conferida há ${g.dias_sem_ronda} dias` : ''}</div></div>` : ''}
       ${SACARIA(g.id) ? '' : `<div style="margin:0 0 10px"><button class="sm" id="vFrente">${ico('chevron')} Ver de frente (abaixo do mapa)</button></div>`}

@@ -3,7 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const src = require('node:fs').readFileSync(require.resolve('../public/conferencias.js'), 'utf8')
+// Mesma ordem do index.html. A conferência consulta a permissão ao montar a tela offline.
+const src = require('node:fs').readFileSync(require.resolve('../public/lista-nota.js'), 'utf8') + '\n' +
+  require('node:fs').readFileSync(require.resolve('../public/conferencias.js'), 'utf8')
   .replace('return { burst, lista,', 'return { poe: a => { ativo = a; }, tentaRecusadas, descartaRecusadas, editaLinha, removeLinha, desfaz, burst, lista,');
 
 const EAN = '7891000000017';
@@ -98,4 +100,14 @@ test('sem login tudo continua como antes, para qualquer nome', async () => {
   a = aparelho({ confPendCad: [item('a1', 'ANA')] }, S);
   const t = tela(a); a.C.removeLinha('a1'); assert.equal(t.rows.length, 0);
   a.nav.onLine = true; await a.C.sincronizar(); assert.deepEqual(a.dados.confPendCad, []);
+});
+
+test('SF-054: no cache de outra conta a autorização antiga não libera os botões da nota', async () => {
+  for (const [op, admin, permitido] of [['BIA', false, false], ['ANA', false, true], ['BIA', true, true]]) {
+    const c = { id: 'Labc', tipo: 'CONTAGEM', aberta: true, operador: 'ANA', pode_finalizar: true };
+    const a = aparelho({ 'confCache:Labc': { c, rows: [], nomes: {} }, confIndex: [c] }, { op, admin });
+    await a.C.burst(a.view, 'Labc');
+    for (const id of ['cfCarrega', 'cfChave']) assert.equal(a.view.innerHTML.includes('id="' + id + '"'), permitido);
+    assert.match(a.view.innerHTML, /id="cfEnd"/);
+  }
 });

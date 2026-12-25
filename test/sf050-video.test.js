@@ -9,11 +9,11 @@ const le = f => fs.readFileSync(path.join(__dirname, '../public/' + f), 'utf8');
 const EAN = '7891000000017';
 
 // Só o objeto Fila, com o servidor recusando EAN sem nome como o de verdade.
-function fila({ dados = {}, S = { login: true, op: 'ANA', identificado: true } } = {}) {
+function fila({ antigo, dados = {}, S = { login: true, op: 'ANA', identificado: true } } = {}) {
   const pedidos = [], avisos = [], box = { hidden: true, innerHTML: '' }, cadastrados = new Set();
   const api = async (u, o = {}) => {
-    pedidos.push([u, o.body]);
-    if (u === '/api/produtos/vincular') { cadastrados.add(o.body.de); return { ok: true }; }
+    pedidos.push([u, o.body, o.operadorFila]);
+    if (u === '/api/produtos/codigo-novo') { if (antigo) throw Object.assign(new Error('rota ausente'), { status: 404 }); cadastrados.add(o.body.de); return { ok: true }; }
     if (o.body.nome) cadastrados.add(o.body.ean);
     if (!cadastrados.has(o.body.ean)) throw Object.assign(new Error('EAN não cadastrado — informe o nome para cadastrar'), { status: 422, dados: { erro: 'x' } });
     return { ok: true };
@@ -47,7 +47,14 @@ test('cadastrar envia a mesma leitura, uma vez, com o nome; as outras do mesmo p
 test('mesmo produto com outro código liga o código; código errado só corrige a leitura', async () => {
   const f = fila({ dados: { fila: [leitura('a')] } }); await f.F.enviar(); f.pedidos.length = 0;
   await f.F.cadastra(leitura('a'), { tipo: 'mesmo', para: '1' });
-  assert.deepEqual(f.pedidos.map(p => p[0]), ['/api/produtos/vincular', '/api/leituras']); assert.deepEqual(f.dados.rejeitados, []);
+  assert.deepEqual(f.pedidos.map(p => p[0]), ['/api/produtos/codigo-novo', '/api/leituras']); assert.deepEqual(f.dados.rejeitados, []);
+  assert.equal(f.pedidos[0][2], 'ANA');
+  const velho = fila({ antigo: true, dados: { fila: [leitura('a')] } });
+  await velho.F.enviar();
+  velho.pedidos.length = 0;
+  await assert.rejects(velho.F.cadastra(leitura('a'), { tipo: 'mesmo', para: '1' }), { status: 404 });
+  assert.deepEqual(velho.pedidos.map(p => p[0]), ['/api/produtos/codigo-novo']);
+  assert.equal(velho.dados.rejeitados[0].body.client_id, 'a');
   const g = fila({ dados: { fila: [leitura('a')] } }); await g.F.enviar(); g.pedidos.length = 0;
   await g.F.cadastra(leitura('a'), { tipo: 'erro', para: '789' });
   assert.equal(g.pedidos[0][1].ean, '789'); assert.equal(g.pedidos[0][1].client_id, 'a');

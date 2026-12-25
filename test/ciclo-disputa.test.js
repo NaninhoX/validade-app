@@ -439,7 +439,7 @@ test('fechar antes da hora: sem vencedor, vai para a Memória uma vez e o crité
   assert.equal(de_novo.repetido, true);
   assert.deepEqual(await linhaDe(db, id), depois);
   assert.equal((await Memoria.listar(db)).filter(m => m.client_id === 'disputa-' + id).length, 1);
-  await assert.rejects(D.aprovar(db, { id, por: 'CHEFE' }), e => e.status === 409);
+  await assert.rejects(D.aprovar(db, { id, aprovar: true, por: 'CHEFE' }), e => e.status === 409);
   await assert.rejects(D.encerrar(db, { id: 'nao', por: 'A' }), e => e.status === 404);
   await assert.rejects(D.encerrar(db, {}), e => e.status === 400);
   assert.equal((await D.regraAtual(db)).versao, 1);
@@ -458,8 +458,10 @@ test('vence, fica pendente até aprovar, aprovar duas vezes não duplica, e volt
   assert.equal((await D.propor(db)).proposta, null);
   await assert.rejects(abre(db, { valor: 3 }), e => e.status === 409);
   await assert.rejects(D.aprovar(db, { id, por: 'CHEFE', aprovar: 'sim' }), e => e.status === 400);
+  await assert.rejects(D.aprovar(db, { id, por: 'CHEFE' }), e => e.status === 400, 'pedido sem decisão não aprova');
+  assert.equal((await D.regraAtual(db)).versao, 1);
 
-  const [a, b] = await Promise.all([D.aprovar(db, { id, por: 'CHEFE' }), D.aprovar(db, { id, por: 'CHEFE' })]);
+  const [a, b] = await Promise.all([D.aprovar(db, { id, aprovar: true, por: 'CHEFE' }), D.aprovar(db, { id, aprovar: true, por: 'CHEFE' })]);
   assert.deepEqual([a.versao_nova, b.versao_nova, !!(a.repetido || b.repetido)], [2, 2, true]);
   await assert.rejects(D.aprovar(db, { id, aprovar: false, por: 'CHEFE' }), e => e.status === 409);
   assert.equal(Number((await db.get('SELECT COUNT(*) AS n FROM ciclo_regras')).n), 1);
@@ -486,7 +488,7 @@ test('pendente de regra que já mudou não se aprova; recusar não troca', async
   await D.encerrar(db, { id, por: 'CHEFE' });
   await db.run("INSERT INTO ciclo_regras(versao,pesos,motivo,criada_em,por) VALUES(2,?,'m',?,'A')", [JSON.stringify({ a_confirmar: 3 }), iso(0)]);
   assert.equal((await D.andamento(db)).pendente.vale, false);
-  await assert.rejects(D.aprovar(db, { id, por: 'CHEFE' }), e => e.status === 409);
+  await assert.rejects(D.aprovar(db, { id, aprovar: true, por: 'CHEFE' }), e => e.status === 409);
   const r = await D.aprovar(db, { id, aprovar: false, por: 'CHEFE' });
   assert.deepEqual([r.decisao, r.versao_nova, (await D.regraAtual(db)).versao], ['recusada', null, 2]);
 });
@@ -550,7 +552,7 @@ test('o módulo não muda saldo, validade, preço, permissão, chaves nem o Diá
   await completa(db, l => (l === 'testada' ? 0.8 : 0.2));
   antes = await foto();
   await D.encerrar(db, { id, por: 'CHEFE' });
-  await D.aprovar(db, { id, por: 'CHEFE' });
+  await D.aprovar(db, { id, aprovar: true, por: 'CHEFE' });
   await D.voltar(db, 1, { por: 'CHEFE' });
   assert.equal(await foto(), antes);
 });
@@ -642,7 +644,7 @@ test('tela: seção de administrador, estados desenhados, texto do banco escapad
   await D.encerrar(db, { id, por: 'CHEFE' });
   dados = await D.andamento(db);
   assert.match(await ver(), /Aprovar a regra nova[\s\S]*Recusar/);
-  await D.aprovar(db, { id, por: 'CHEFE' });
+  await D.aprovar(db, { id, aprovar: true, por: 'CHEFE' });
   dados = await D.andamento(db);
   assert.match(await ver(), /Você aprovou[\s\S]*Voltar para esta/);
   dados.versoes[0].motivo = mau; dados.anteriores[0].frase = mau;

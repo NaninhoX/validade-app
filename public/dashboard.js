@@ -107,7 +107,7 @@ async function rota(modo) {
   rota.atual = chave;
   const cel = noCelular(), mesma = cel && anterior === chave, quieto = cel && modo === QUIETO;
   // mesma tela pedida de novo (gravou, tentou outra vez): busca do servidor e deixa a atual no lugar até chegar
-  const uso = cel && DA_MEMORIA.includes(r) ? { usou: new Map(), nova: mesma && !quieto } : null, monta = f => (uso ? Memoria.monta(uso, f) : f());
+  const uso = cel && DA_MEMORIA.includes(r) ? { usou: new Map(), conferir: !quieto, nova: mesma && !quieto } : null, monta = f => (uso ? Memoria.monta(uso, f) : f());
   const alturaAntes = scrollY; mexeu = false; $('#novos').hidden = true;
   // a troca roda uma vez só e SEMPRE antes de a tela nova ser desenhada (senão o esqueleto cairia por cima do conteúdo)
   let trocou = false;
@@ -167,6 +167,18 @@ let aqueceDepois = 0;
 document.addEventListener('sf:gravou', () => { clearTimeout(aqueceDepois); aqueceDepois = setTimeout(() => aquece(false), Math.max(1500, 20000 - (Date.now() - aqueceu))); });
 const skeleton = r => r === 'mapa' ? '' : `<div class="kpis">${'<div class="card skeleton" style="height:104px"></div>'.repeat(4)}</div><div class="card skeleton" style="height:320px;margin-top:18px"></div>`;
 window.addEventListener('hashchange', () => rota());
+// Uma aba pode ter trocado a sessão enquanto esta ainda guarda o painel.
+function confereAba() {
+  if (!S.identificado || !S.login) return;
+  const eu = lsGet('eu', null);
+  if (eu?.usuario?.nome === S.op && eu.usuario.papel === S.usuario.papel && eu.loja === S.loja && !eu.encerrada) return;
+  S.identificado = false;
+  ++token;
+  document.body.replaceChildren();
+  location.reload();
+}
+window.addEventListener('storage', e => { if (!e.key || e.key === 'eu') confereAba(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) confereAba(); });
 // "Voltar" do navegador depois de sair: a página congelada traria a memória de quem estava antes
 window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 
@@ -260,7 +272,7 @@ PAGINAS.missoes = async (_, versao) => {
         `<a href="#/estoque?q=${encodeURIComponent(x.ean)}" aria-label="Revisar endereço no estoque: ${alvo}">Revisar endereço</a>`;
       return `<article><div><div class="small">${local.valido ? `<a href="#/mapa?g=${local.gondola}" aria-label="${esc(x.endereco)}, ver no mapa: ${esc(x.nome)}">${esc(x.endereco)} ↗</a>` : 'Sem endereço válido'} · ${ret?'Retirada':'Conferência'} · ${esc(x.estado)}</div>
         <h3>${esc(x.nome)}</h3>
-        <div class="small">Lote ${esc(x.lote)} · ${esc(brData(x.validade))} · ${int(x.qtd)} un.${x.valor!=null?' · '+brl(x.valor):''}</div>
+        <div class="small">Lote ${esc(x.lote)} · ${esc(brData(x.validade))} · ${int(x.qtd)} un.${x.valor!=null?' · '+brl(x.valor):' · sem preço'}</div>
         ${x.prova?`<div class="small muted">${ret?int(x.unidades)+' un. retiradas hoje · ':''}Último registro #${x.prova.id} · ${esc(x.prova.por)} · ${esc(brDataHora(x.prova.em))}</div>`:''}</div>
         <div class="sf-dono">${dono}${acao}</div></article>`;
     }).join('') || '<p>Nenhuma missão neste filtro.</p>';
@@ -281,10 +293,13 @@ PAGINAS.missoes = async (_, versao) => {
 PAGINAS.retiradas = async (q, versao) => {
   const { itens, hojeRma } = await api('/api/retiradas');
   if (versao !== token) return;
+  // de onde a pessoa veio: ao terminar, volta para lá
+  const volta = { coletor: ['#/coletor', 'Voltar ao Coletor'], geral: ['#/geral', 'Voltar à Visão geral'] }[q.get('volta')] || ['#/missoes', 'Missões do dia'];
+  const feita = S.retirou; S.retirou = null;
   if (q.has('id')) {
     const pos = itens.findIndex(x=>String(x.id)===q.get('id'));
-    if (pos<0) return '<div class="card">Este lote saiu da fila. <a href="#/missoes">Atualizar missões</a></div>';
-    itens.unshift(...itens.splice(pos,1));
+    if (pos<0 && !feita) return `<div class="card"><p>Este lote saiu da fila: outra pessoa pode ter resolvido. Confira o saldo antes de retirar.</p><p><a href="${volta[0]}">${volta[1]}</a> · <a href="#/mov">Ver movimentações</a></p></div>`;
+    if (pos>=0) itens.unshift(...itens.splice(pos,1));
   }
   const pend = itens.reduce((n, l) => n + l.qtd, 0);
   const feitas = hojeRma.reduce((n, e) => n - e.delta, 0);
@@ -305,8 +320,8 @@ PAGINAS.retiradas = async (q, versao) => {
   };
   view.innerHTML = `<div class="ret-painel">
     <section class="card"><div class="head"><div><h2>Para retirar · ${int(pend)} un.</h2>
-    <div class="sub">${int(itens.length)} lotes · ${q.has('id')?'lote selecionado primeiro':'parciais primeiro, depois por endereço'}</div></div><a class="small" href="#/missoes">Missões do dia</a></div>
-    <div id="retAviso" role="status" hidden></div>
+    <div class="sub">${int(itens.length)} lotes · ${q.has('id')?'lote selecionado primeiro':'parciais primeiro, depois por endereço'}</div></div>${feita ? '' : `<a class="small" href="${volta[0]}">${volta[1]}</a>`}</div>
+    <div id="retAviso" role="status" tabindex="-1" ${feita ? '' : 'hidden'}>${feita ? `<p><b>${esc(feita)}</b> <a href="${volta[0]}">${volta[1]}</a></p>` : ''}</div>
     ${itens.map(linha).join('') || '<p>Nenhum lote para retirar. Confira as baixas de hoje.</p>'}</section>
     <section class="card"><div class="head"><div><h2>RMA hoje · ${int(feitas)} un.</h2><div class="sub">Todas as baixas por RMA, sem estornos</div></div></div>
     ${hojeRma.map(e => `<div class="ret-recibo"><b>Lote ${esc(e.lote)} · ${int(-e.delta)} un.</b><div class="small">${esc(e.endereco)} · ${esc(e.ean)}</div>
@@ -330,7 +345,10 @@ PAGINAS.retiradas = async (q, versao) => {
       S.resumo = null;
       toast(r.duplicado ? 'Retirada já registrada. Confira o histórico.' :
         `Retirada registrada · saldo do lote: ${int(r.lote.qtd)} un.`, 'ok', 5000);
-      if (versao === token) { carregaResumo().catch(() => {}); rota(); }
+      if (versao === token) {
+        S.retirou = `Lote ${l.lote}: ${int(d.qtd)} un. confirmadas. ${Number(r.lote.qtd) ? `Faltam ${int(r.lote.qtd)}.` : 'Retirada concluída.'}`;      // só o que o servidor confirmou
+        carregaResumo().catch(() => {}); await rota(); $('#retAviso')?.focus({ preventScroll: true });
+      }
     } catch (e) {
       if (versao !== token) return;
       const aviso = $('#retAviso');
@@ -344,31 +362,121 @@ PAGINAS.retiradas = async (q, versao) => {
 };
 
 
-PAGINAS.geral = async () => {
-  const [res, fila, mapa, cfg, placar] = await Promise.all([carregaResumo(), api('/api/fila?limite=8'), api('/api/mapa?resumo=1'), api('/api/config'), S.admin ? api('/api/placar').catch(() => []) : []]);
-  S.cfg = cfg;
+// Só o resumo segura a primeira tela. Fila, mapa, regras e placar têm o próprio cartão: espera curta para o caso normal e,
+// se demorar ou falhar, o cartão avisa e tenta de novo sozinho. Falha nunca vira zero nem "nada".
+const FOLGA_CARTAO = 300, PRAZO_CARTAO = 8000;
+let geralAberta = null;
+function consultaGeral(path) {
+  const c = { path, estado: 'indo', dados: null, vez: 0, avisa: null };
+  c.pede = opts => {
+    const vez = ++c.vez;
+    c.estado = 'indo';
+    // a resposta boa vale sempre, mesmo atrasada; falha de pedido antigo não desfaz o novo
+    const muda = estado => { if (estado !== 'ok' && (vez !== c.vez || c.estado === 'ok')) return; clearTimeout(prazo); c.estado = estado; c.avisa?.(); };
+    const prazo = setTimeout(() => muda('falhou'), PRAZO_CARTAO);
+    return api(path, opts).then(d => { c.dados = d; muda('ok'); }, () => muda('falhou'));
+  };
+  c.pronta = c.pede();
+  return c;
+}
+const semResposta = (c, chave, oque, alto) => `<div style="min-height:${alto}px">${c.estado === 'indo' ? `<p class="muted small" role="status">Consultando ${oque}…</p>`
+  : `<p class="small" role="status">Não consegui carregar ${oque}.</p><button type="button" class="sm" style="min-height:var(--toque,44px)" data-denovo="${chave}">Tentar de novo</button>`}</div>`;
+const regrasDe = cfg => cfg.faixas.map((f, i) => ({ ...f, inicio: Math.max(1, (cfg.faixas[i-1]?.ate ?? 0) + 1) }))
+  .filter(f => f.status !== 'Vencido' && (f.ate === null || f.ate > 0) && (f.desconto > 0 || f.desconto_racao > 0 || f.categorias?.some(c => c.pct > 0)));
+const kpi = (i, rot, icone, valor, fmt, dica, cls = '', cor = 'var(--accent)', extra = '', attr = '') => `<div class="card kpi reveal ${cls}" style="--i:${i}"${attr}><div class="glow" style="background:${cor}"></div><div class="lbl">${ico(icone)}${rot}</div><div class="val" data-count="${valor}" data-fmt="${fmt}">0</div><div class="hint">${dica}</div>${extra}</div>`;
+
+function kpisRegras(c, res) {
+  const t = res.totais, ev = res.evitada, marca = ' data-sec="config"';
+  const aviso = hint => `<div class="card kpi"${marca} data-extra><div class="lbl">${ico('trend')}Descontos por validade</div>${hint}</div>`;
+  if (c.estado !== 'ok') return aviso(semResposta(c, 'config', 'os descontos', 56));
+  // sem desconto configurado, perda e estimativa só repetiriam os vencidos e um zero
+  if (!regrasDe(c.dados).length) return aviso(`<div class="hint">Nenhum configurado. Com eles, o painel estima a perda evitada.</div>${S.admin ? '<a class="ret-link" href="#/config">Configurar descontos →</a>' : ''}`);
+  const metodo = `<details class="estimativa"><summary>Como estimamos</summary>
+    <p>O sistema aplica aos itens vendidos a regra de desconto e o preço de cadastro de hoje. Para itens já vencidos, usa o valor integral. Pode incluir lotes marcados como vendidos na planilha antiga. O total pode mudar com a data e os preços.</p>
+    <p>Em ${ev.ultimos.dias} dias, ${int(ev.ultimos.unidades)} un. consideradas em baixas por venda. No histórico, ${int(ev.sem_preco_un)} un. em risco sem preço ficaram fora do cálculo. Liquidações são separadas. A economia real exige conferência com o caixa.</p></details>`;
+  return kpi(2, 'Perda potencial', 'trend', t.perda_potencial, 'brl', 'se vender com o desconto da regra', '', '#f97316', '', marca) + kpi(3, 'Estimativa pela regra atual', 'check', ev.evitada, 'brl', `acumulado · ${brl(ev.ultimos.evitada)} em ${ev.ultimos.dias} dias` + (ev.com_desconto?.unidades ? ` · ${int(ev.com_desconto.unidades)} un. em liquidação (${brl(ev.com_desconto.recuperado)} estimados)` : ''), 'ok', '#16a34a', metodo, marca);
+}
+
+// o miolo de cada cartão que depende de uma consulta secundária
+const MIOLO = {
+  fila: c => (c.estado !== 'ok' ? semResposta(c, 'fila', 'as tarefas de hoje', 260)
+    : c.dados.length ? c.dados.map(r => `<div class="row click" data-q="${esc(r.ean)}" data-lote="${esc([r.ean, r.lote, r.validade, r.endereco || ''].join('|'))}"><span class="dot" style="--c:${esc(r.cor)}"></span>
+        <div style="min-width:0"><div class="pname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.nome || r.ean)}</div><div class="xs muted">${addr(r.endereco, r.endereco_ok)} lote ${esc(r.lote)} · ${r.qtd} un · ${esc(r.acao_sugerida)}</div></div>
+        <div style="text-align:right">${pill(r.status, r.cor)}<div class="xs muted" style="margin-top:3px">${r.dias === 0 ? 'vence hoje' : r.dias < 0 ? 'venceu há ' + (-r.dias) + ' d' : 'em ' + r.dias + ' d'}</div></div></div>`).join('') : '<p class="muted">Nada urgente.</p>'),
+  config: c => (c.estado !== 'ok' ? semResposta(c, 'config', 'as regras', 90)
+    : regrasDe(c.dados).map(f => `<div class="row" style="grid-template-columns:auto 1fr;border:0;padding:0"><span class="pill" style="${corSelo(f.cor)}">${f.ate === null ? f.inicio + ' dias ou mais' : f.inicio + ' a ' + f.ate + ' dias'}</span><div>${resumoDesconto(f)}</div></div>`).join('') || '<span class="muted">Sem descontos configurados.</span>'),
+  mapa: c => (c.estado !== 'ok' ? semResposta(c, 'mapa', 'as gôndolas', 230)
+    : [...c.dados.gondolas].sort((a, b) => b.risco - a.risco).slice(0, 5).map(g => `<a class="row click" href="#/mapa?g=${g.id}" data-g="${g.id}" style="color:inherit"><span class="dot" style="--c:${esc(g.cor || '#94a3b8')}"></span><div><div class="pname">Gôndola ${g.id}</div><div class="xs muted">${g.vencidos} vencidos · ${g.nunca_contada ? 'nunca conferida' : g.dias_sem_ronda !== null ? 'conferida há ' + g.dias_sem_ronda + ' d' : ''}</div></div><b class="num">${brlK(g.risco)}</b></a>`).join('') || '<p class="muted">Sem dados.</p>'),
+  placar: c => `<div class="head"><div><h2>Responsáveis</h2><div class="sub">Só administradores veem · ronda dos últimos 7 dias</div></div><a href="#/config" class="small">Editar →</a></div>
+      ${c.estado !== 'ok' ? semResposta(c, 'placar', 'os responsáveis', 200) : c.dados.map(p => `<div class="row" style="grid-template-columns:auto minmax(0,1fr) auto"><div class="avatar" style="width:34px;height:34px">${esc(p.nome.slice(0, 1))}</div>
+        <div style="min-width:0"><div class="pname">${esc((n => n.charAt(0) + n.slice(1).toLowerCase())(p.nome))} <span class="xs muted">setor${p.setores.length > 1 ? 'es' : ''} ${p.setores.join(', ')}</span></div>
+        <div class="xs muted">${p.vencidos ? `<b style="color:var(--bad)">${p.vencidos} vencido${p.vencidos > 1 ? 's' : ''}</b> · ` : ''}${p.nunca_contadas ? p.nunca_contadas + ' nunca conferida' + (p.nunca_contadas > 1 ? 's' : '') : p.pior_dias_sem_ronda !== null ? 'pior: conferida há ' + p.pior_dias_sem_ronda + ' d' : 'sem estoque'} · ${p.ronda7_lotes ? `${p.ronda7_lotes} conferidos, ${String(p.ronda7_divergencia).replace('.', ',')}% não bateram` : 'sem conferência na semana'}</div></div>
+        <b class="num">${brlK(p.risco)}</b></div>`).join('')}`,
+};
+
+const abreNoEstoque = el => el.addEventListener('click', () => { location.hash = '#/estoque?q=' + encodeURIComponent(el.dataset.q); });
+
+// Pinta o que chegou depois da tela. Resposta de outra rota, pessoa ou loja não pinta nada.
+function ligaCartoes({ meu, res, qs, desenhado }) {
+  const marco = $('.resumo-kpis');
+  const vale = () => meu === token && marco?.isConnected;
+  const botoes = () => $$('#view [data-denovo]').forEach(b => { b.onclick = () => { const k = b.dataset.denovo; qs[k].pede({ direto: true }); qs[k].avisa(); }; });
+  Object.entries(qs).forEach(([chave, c]) => {
+    c.avisa = () => {
+      if (!vale()) return;
+      desenhado[chave] = c.estado;
+      const ok = c.estado === 'ok';
+      if (chave === 'config') {
+        if (ok) S.cfg = c.dados;
+        const velhos = $$('#view .kpi[data-sec="config"]');
+        if (velhos.length) {
+          velhos[0].insertAdjacentHTML('beforebegin', kpisRegras(c, res));
+          velhos.forEach(e => e.remove());
+          $$('#view .kpi[data-sec="config"] [data-count]').forEach(el => contar(el, +el.dataset.count, brl));
+        }
+      }
+      if (chave === 'placar' && ok && !c.dados.length) { $('#view [data-sec="placar"]')?.remove(); return; }
+      $$(`#view [data-sec="${chave}"]:not(.kpi)`).forEach(el => {
+        el.innerHTML = MIOLO[chave](c);
+        if (chave === 'fila') { $$('.row[data-q]', el).forEach(abreNoEstoque); Assistente.semRepetir(el); }
+      });
+      if (chave === 'mapa' && ok) $$('#filaConf span.addr[data-gon]').forEach(el => {
+        if (c.dados.gondolas.some(g => g.id === Number(el.dataset.gon))) el.outerHTML = `<a class="addr" href="#/mapa?g=${Number(el.dataset.gon)}" title="Localizar gôndola no mapa">${el.innerHTML}</a>`;
+      });
+      botoes();
+    };
+    if (c.estado !== desenhado[chave]) c.avisa();
+  });
+  botoes();
+}
+
+PAGINAS.geral = async (_, meu) => {
+  const resumo = carregaResumo();
+  // os pedidos saem todos antes da primeira espera: é o que deixa a memória do celular responder por eles
+  const qs = { fila: consultaGeral('/api/fila?limite=8'), mapa: consultaGeral('/api/mapa?resumo=1'), config: consultaGeral('/api/config'), ...(S.admin ? { placar: consultaGeral('/api/placar') } : {}) };
+  const res = await resumo;
+  let folga;
+  await Promise.race([Promise.all(Object.values(qs).map(c => c.pronta)), new Promise(ok => { folga = setTimeout(ok, FOLGA_CARTAO); })]);
+  clearTimeout(folga);
+  const desenhado = Object.fromEntries(Object.entries(qs).map(([k, c]) => [k, c.estado]));
+  if (meu === token) {
+    geralAberta = { meu, res, qs, desenhado };
+    if (qs.config.estado === 'ok') S.cfg = qs.config.dados;
+  }
+  const mapa = qs.mapa.estado === 'ok' ? qs.mapa.dados : { gondolas: [] }, placar = qs.placar;
   const t = res.totais, por = res.por_status, q = res.qualidade;
   MURO = { dados: res.muro, cor: por[0].cor };
-  const gRisco = [...mapa.gondolas].sort((a, b) => b.risco - a.risco).slice(0, 5);
-  const regras = cfg.faixas.map((f, i) => ({ ...f, inicio: Math.max(1, (cfg.faixas[i-1]?.ate ?? 0) + 1) }))
-    .filter(f => f.status !== 'Vencido' && (f.ate === null || f.ate > 0) && (f.desconto > 0 || f.desconto_racao > 0 || f.categorias?.some(c => c.pct > 0)));
-  const cob = res.cobertura, ev = res.evitada;
+  const cob = res.cobertura;
   const medida = (nome, pct, base, desc) => `<div><span class="small">${nome}</span>
     <strong>${base ? pct.toLocaleString('pt-BR') + '%' : '—'}</strong>
     <div class="meter"><i style="width:${base ? Math.min(100,pct) : 0}%;--c:var(--accent)"></i></div>
     <span class="xs muted">${base ? desc : 'Sem base para cálculo'}</span></div>`;
-  const metodo = `<details class="estimativa"><summary>Como estimamos</summary>
-    <p>O sistema aplica aos itens vendidos a regra de desconto e o preço de cadastro de hoje. Para itens já vencidos, usa o valor integral. Pode incluir lotes marcados como vendidos na planilha antiga. O total pode mudar com a data e os preços.</p>
-    <p>Em ${ev.ultimos.dias} dias, ${int(ev.ultimos.unidades)} un. consideradas em baixas por venda. No histórico, ${int(ev.sem_preco_un)} un. em risco sem preço ficaram fora do cálculo. Liquidações são separadas. A economia real exige conferência com o caixa.</p></details>`;
-  const kpi = (i, rot, icone, valor, fmt, dica, cls = '', cor = 'var(--accent)', extra = '') => `<div class="card kpi reveal ${cls}" style="--i:${i}"><div class="glow" style="background:${cor}"></div><div class="lbl">${ico(icone)}${rot}</div><div class="val" data-count="${valor}" data-fmt="${fmt}">0</div><div class="hint">${dica}</div>${extra}</div>`;
-  // sem desconto configurado, perda e estimativa só repetiriam os vencidos e um zero
-  const semRegra = `<div class="card kpi" data-extra><div class="lbl">${ico('trend')}Descontos por validade</div><div class="hint">Nenhum configurado. Com eles, o painel estima a perda evitada.</div>${S.admin ? '<a class="ret-link" href="#/config">Configurar descontos →</a>' : ''}</div>`;
   return `
-  <div class="sf-entrada"><a class="btn primary" href="#/missoes">Missões do dia →</a><span class="small muted">Distribua retiradas e conferências por risco.</span></div>
+  ${Assistente.painel()}
   <div class="kpis resumo-kpis">
     ${kpi(0, 'Valor em estoque', 'box', t.valor, 'brl', `${int(t.itens)} itens · ${t.lotes} lotes`, '', 'var(--accent)', tendHtml(res, 'valor_total', { descerEBom: null }))}
     ${kpi(1, 'Valor em risco', 'flame', t.valor_em_risco, 'brl', 'em alerta ou vencido', 'bad', '#e11d48', tendHtml(res, 'valor_risco', { descerEBom: true }))}
-    ${!regras.length ? semRegra : kpi(2, 'Perda potencial', 'trend', t.perda_potencial, 'brl', 'se vender com o desconto da regra', '', '#f97316') + kpi(3, 'Estimativa pela regra atual', 'check', ev.evitada, 'brl', `acumulado · ${brl(ev.ultimos.evitada)} em ${ev.ultimos.dias} dias` + (ev.com_desconto?.unidades ? ` · ${int(ev.com_desconto.unidades)} un. em liquidação (${brl(ev.com_desconto.recuperado)} estimados)` : ''), 'ok', '#16a34a', metodo)}
+    ${kpisRegras(qs.config, res)}
     ${kpi(4, 'Vencidos em loja', 'alert', por[0].lotes, 'int', por[0].lotes ? `${brl(por[0].valor)} para retirar` : 'nada vencido', por[0].lotes ? 'bad' : '', '#9f1239', '<a class="ret-link" href="#/retiradas">Abrir retiradas →</a>' + tendHtml(res, 'vencido_lotes', { descerEBom: true, fmt: int, un: ' lotes' }))}
     ${cob.modulos ? kpi(5, 'Módulos conferidos', 'clipboard', Math.round(cob.pct_modulos), 'pct', `${cob.modulos_ok} de ${cob.modulos} módulos em ${cob.dias} dias`, cob.pct_modulos >= 80 ? 'ok' : cob.pct_modulos >= 40 ? '' : 'bad') : '<div class="card kpi"><div class="lbl">Módulos conferidos</div><div class="val">—</div><div class="hint">Sem endereços com estoque</div></div>'}
   </div>
@@ -391,22 +499,18 @@ PAGINAS.geral = async () => {
       ${res.cobertura_pessoas.length ? '<p class="xs muted">Por responsável · percentual do valor conferido</p>' : ''}
       ${res.cobertura_pessoas.length ? res.cobertura_pessoas.map(p => `<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>${esc((n => n.charAt(0) + n.slice(1).toLowerCase())(p.nome))} <span class="xs muted">${p.ok} de ${p.modulos} módulos</span></span><b class="num">${String(p.pct_valor).replace('.', ',')}%</b></div><div class="meter" style="margin-top:4px"><i style="width:${Math.min(100, p.pct_valor)}%"></i></div></div>`).join('') : '<p class="muted small">Defina os responsáveis dos setores em Configurações para ver a cobertura por pessoa.</p>'}</div>
     <div class="card reveal" style="--i:6"><div class="head"><div><h2>Conferir hoje</h2><div class="sub">módulos que mais precisam, por valor × dias sem conferir</div></div><a href="#/mapa" class="small">Ver no mapa →</a></div>
-      <div id="filaConf">${res.fila_conferencia.length ? res.fila_conferencia.slice(0, 8).map(m => `<div class="row" style="grid-template-columns:auto minmax(0,1fr) auto">${mapa.gondolas.some(g => g.id === Number(m.gondola)) ? `<a class="addr" href="#/mapa?g=${Number(m.gondola)}" title="Localizar gôndola no mapa">${esc(m.endereco)}</a>` : `<span class="addr">${esc(m.endereco)}</span>`}
+      <div id="filaConf">${res.fila_conferencia.length ? res.fila_conferencia.slice(0, 8).map(m => `<div class="row" style="grid-template-columns:auto minmax(0,1fr) auto">${mapa.gondolas.some(g => g.id === Number(m.gondola)) ? `<a class="addr" href="#/mapa?g=${Number(m.gondola)}" title="Localizar gôndola no mapa">${esc(m.endereco)}</a>` : `<span class="addr" data-gon="${Number(m.gondola)}">${esc(m.endereco)}</span>`}
         <div style="min-width:0"><div class="pname">${brlK(m.valor)} em ${m.lotes} ${m.lotes === 1 ? 'lote' : 'lotes'}</div><div class="xs muted">${m.dias === null ? 'nunca conferido' : 'conferido há ' + m.dias + ' d'}${m.resp.length ? ' · ' + esc(m.resp.map(n => n.charAt(0) + n.slice(1).toLowerCase()).join(', ')) : ''}</div></div>
         <button class="sm" data-conf="${esc(m.endereco)}">Conferir</button></div>`).join('') : !cob.modulos ? '<p class="muted">Sem módulos com estoque para conferir.</p>' : '<p class="muted">Tudo conferido nos últimos ' + res.cobertura.dias + ' dias.</p>'}</div></div>
   </div>
   <div class="grid cols-2" data-painel-bloco="fazer">
     <div class="card reveal geral-curta" style="--i:6"><div class="head"><h2>Fazer hoje</h2><a href="#/estoque" class="small">Ver estoque →</a></div>
-      ${fila.length ? fila.map(r => `<div class="row click" data-q="${esc(r.ean)}"><span class="dot" style="--c:${esc(r.cor)}"></span>
-        <div style="min-width:0"><div class="pname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.nome || r.ean)}</div><div class="xs muted">${addr(r.endereco, r.endereco_ok)} lote ${esc(r.lote)} · ${r.qtd} un · ${esc(r.acao_sugerida)}</div></div>
-        <div style="text-align:right">${pill(r.status, r.cor)}<div class="xs muted" style="margin-top:3px">${r.dias === 0 ? 'vence hoje' : r.dias < 0 ? 'venceu há ' + (-r.dias) + ' d' : 'em ' + r.dias + ' d'}</div></div></div>`).join('') : '<p class="muted">Nada urgente.</p>'}</div>
+      <div data-sec="fila">${MIOLO.fila(qs.fila)}</div></div>
     <div class="grid" style="align-content:start">
       <div class="card reveal" style="--i:7"><div class="head"><h2>Regra de prevenção vigente</h2></div>
-        <div style="display:grid;gap:10px">
-          ${regras.map(f => `<div class="row" style="grid-template-columns:auto 1fr;border:0;padding:0"><span class="pill" style="${corSelo(f.cor)}">${f.ate === null ? f.inicio + ' dias ou mais' : f.inicio + ' a ' + f.ate + ' dias'}</span><div>${resumoDesconto(f)}</div></div>`).join('') || '<span class="muted">Sem descontos configurados.</span>'}
-        </div></div>
+        <div data-sec="config" style="display:grid;gap:10px">${MIOLO.config(qs.config)}</div></div>
       <div class="card reveal" style="--i:8"><div class="head"><h2>Gôndolas que pedem atenção</h2><a href="#/mapa" class="small">Abrir mapa →</a></div>
-        ${gRisco.map(g => `<a class="row click" href="#/mapa?g=${g.id}" data-g="${g.id}" style="color:inherit"><span class="dot" style="--c:${esc(g.cor || '#94a3b8')}"></span><div><div class="pname">Gôndola ${g.id}</div><div class="xs muted">${g.vencidos} vencidos · ${g.nunca_contada ? 'nunca conferida' : g.dias_sem_ronda !== null ? 'conferida há ' + g.dias_sem_ronda + ' d' : ''}</div></div><b class="num">${brlK(g.risco)}</b></a>`).join('') || '<p class="muted">Sem dados.</p>'}</div>
+        <div data-sec="mapa">${MIOLO.mapa(qs.mapa)}</div></div>
     </div>
   </div>
   </div>
@@ -416,11 +520,7 @@ PAGINAS.geral = async () => {
   <div class="grid cols-2" style="margin-top:18px">
     <div class="card reveal" style="--i:9"><div class="head"><h2>Marcas com maior perda potencial</h2></div>
       ${(() => { const m = Math.max(1, ...res.marcas.map(x => x.perda)); return res.marcas.slice(0, 7).map(x => `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>${esc(x.marca)}</span><b class="num">${brl(x.perda)}</b></div><div class="meter" style="margin-top:6px"><i style="width:${x.perda / m * 100}%"></i></div></div>`).join(''); })()}</div>
-    ${placar.length ? `<div class="card reveal" style="--i:9"><div class="head"><div><h2>Responsáveis</h2><div class="sub">Só administradores veem · ronda dos últimos 7 dias</div></div><a href="#/config" class="small">Editar →</a></div>
-      ${placar.map(p => `<div class="row" style="grid-template-columns:auto minmax(0,1fr) auto"><div class="avatar" style="width:34px;height:34px">${esc(p.nome.slice(0, 1))}</div>
-        <div style="min-width:0"><div class="pname">${esc((n => n.charAt(0) + n.slice(1).toLowerCase())(p.nome))} <span class="xs muted">setor${p.setores.length > 1 ? 'es' : ''} ${p.setores.join(', ')}</span></div>
-        <div class="xs muted">${p.vencidos ? `<b style="color:var(--bad)">${p.vencidos} vencido${p.vencidos > 1 ? 's' : ''}</b> · ` : ''}${p.nunca_contadas ? p.nunca_contadas + ' nunca conferida' + (p.nunca_contadas > 1 ? 's' : '') : p.pior_dias_sem_ronda !== null ? 'pior: conferida há ' + p.pior_dias_sem_ronda + ' d' : 'sem estoque'} · ${p.ronda7_lotes ? `${p.ronda7_lotes} conferidos, ${String(p.ronda7_divergencia).replace('.', ',')}% não bateram` : 'sem conferência na semana'}</div></div>
-        <b class="num">${brlK(p.risco)}</b></div>`).join('')}</div>` : ''}
+    ${placar && !(placar.estado === 'ok' && !placar.dados.length) ? `<div class="card reveal" style="--i:9" data-sec="placar">${MIOLO.placar(placar)}</div>` : ''}
     <div class="card reveal" style="--i:10"><div class="head"><h2>Qualidade dos dados</h2></div>
       ${[[q.vencidos_em_estoque, 'lotes vencidos ainda no estoque', 'retirar e dar baixa'], [q.endereco_fora_padrao, 'lotes com endereço fora do padrão', q.enderecos_fora_padrao.map(e => e.endereco).join(', ') || ''], [q.produtos_sem_preco, q.produtos_sem_preco === 1 ? 'produto em estoque sem preço' : 'produtos em estoque sem preço', 'toque para informar no Estoque', '#/estoque?sempreco=1'], [q.sem_endereco, 'lotes sem endereço', ''], [q.sem_cadastro, 'lotes de EAN sem cadastro', '']]
         .map(([n, a, b, link]) => `<${link && n ? `a href="${link}"` : 'div'} class="row${link && n ? ' click' : ''}" style="grid-template-columns:auto 1fr;color:inherit;opacity:${n ? 1 : .5}"><b class="num" style="font-size:20px;min-width:38px;color:${n ? 'var(--warn)' : 'var(--good)'}">${n}</b><div><div>${a}</div>${b && n ? `<div class="xs muted">${esc(b)}</div>` : ''}</div></${link && n ? 'a' : 'div'}>`).join('')}</div>
@@ -452,6 +552,7 @@ function resumeGeral(blocos) {
   blocos.after(mais);
 }
 PAGINAS.geral.ligar = () => {
+  Assistente.ligarPainel();
   const ks = $('.kpis');
   if (ks && matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {   // cartões inclinam para o ponteiro
     let atual = null;
@@ -474,7 +575,7 @@ PAGINAS.geral.ligar = () => {
   if (fc) fc.addEventListener('click', abrirMissaoValidade);
   requestAnimationFrame(() => requestAnimationFrame(() => $$('.seg-arc').forEach(c => { c.style.strokeDasharray = `${c.dataset.len} ${c.dataset.c - c.dataset.len}`; })));
   $$('[data-status]').forEach(el => el.addEventListener('click', () => { location.hash = '#/estoque?status=' + encodeURIComponent(el.dataset.status); }));
-  $$('.row[data-q]').forEach(el => el.addEventListener('click', () => { location.hash = '#/estoque?q=' + encodeURIComponent(el.dataset.q); }));
+  $$('.row[data-q]').forEach(abreNoEstoque);
   const seg = $('#muroMet'), controleOrdem = $('#painelOrdem'), blocos = $('#painelBlocos'), celular = matchMedia('(max-width: 700px)').matches;
   function ordenarPainel() {
     const { ordem } = lerPrefPainel();
@@ -490,6 +591,7 @@ PAGINAS.geral.ligar = () => {
   }
   ordenarPainel();
   if (celular) resumeGeral(blocos);
+  if (geralAberta?.meu === token) ligaCartoes(geralAberta);
   controleOrdem.addEventListener('change', () => {
     const gravou = mudarPrefPainel({ ordem: controleOrdem.value === 'tarefas' ? 'tarefas' : 'padrao' });
     ordenarPainel();
@@ -626,7 +728,7 @@ async function carregaEstoque(reset) {
     <tr style="animation:rise .35s var(--ease) both;animation-delay:${Math.min(i, 14) * 25}ms"><td class="c-st">${pill(l.status, l.cor)}</td>
     <td class="c-pr"><div class="pname">${esc(l.nome || '(sem cadastro)')}</div><div class="xs muted">${esc(l.ean)}${l.marca ? ' · ' + esc(l.marca) : ''}</div></td>
     <td class="c-lt" data-l="Lote">${esc(l.lote)}${l.colocado_tipo ? `<div class="xs muted">${esc(colocadoTxt(l.colocado_por, l.colocado_em, l.colocado_tipo))}</div>` : ''}<div class="xs eg-conf ${confTxt(l).cls}">${esc(confTxt(l).txt)}</div></td><td class="c-qt num" data-l="Qtd">${l.qtd}</td><td class="c-vl nowrap" data-l="Validade">${brData(l.validade)}</td><td class="c-dd num" data-l="Dias">${l.dias}</td><td class="c-en">${addr(l.endereco, l.endereco_ok)}</td>
-    <td class="c-pc num" data-l="Preço">${l.preco === null || l.preco === undefined ? `<button class="sm" data-act="preco" data-id="${l.id}">＋ Preço</button>` : brl(l.preco)}</td><td class="c-of num">${l.desconto ? `<b>${l.desconto}%</b>${l.preco_desc !== null ? `<div class="xs muted">${brl(l.preco_desc)}</div>` : ''}` : '—'}</td>
+    <td class="c-pc num" data-l="Preço">${l.preco === null || l.preco === undefined ? `<button class="sm" data-act="preco" data-id="${l.id}">sem preço</button>` : brl(l.preco)}</td><td class="c-of num">${l.desconto ? `<b>${l.desconto}%</b>${l.preco_desc !== null ? `<div class="xs muted">${brl(l.preco_desc)}</div>` : ''}` : '—'}</td>
     <td class="c-ac nowrap"><button class="icon subtle sm" data-act="baixa" data-id="${l.id}" title="Dar baixa">${ico('minus')}</button><button class="icon subtle sm" data-act="ajuste" data-id="${l.id}" title="Ajustar quantidade">${ico('edit')}</button><button class="icon subtle sm" data-act="mover" data-id="${l.id}" title="Mover de endereço">${ico('move')}</button></td></tr>`).join('')|| (reset ? '<tr><td colspan="10" class="muted" style="padding:32px;text-align:center">Nenhum lote com esses filtros.</td></tr>' : ''));
   E.offset += r.itens.length;
   $('#estInfo').textContent = `${int(Math.min(E.offset, E.total))} de ${int(E.total)} lotes`;
@@ -920,6 +1022,8 @@ async function mostraConectar() {
 PAGINAS.config.ligar = () => {
   ligarPlano();
   mostraConectar();
+  // no celular não há menu "Sobre": a versão fica aqui, com a compilação para quem relata um problema
+  if (window.SFApp) fetch('/versao.json').then(r => r.json()).then(v => { if (v.nome && rota.atual?.startsWith('config') && !$('#versaoApp')) view.insertAdjacentHTML('beforeend', `<p class="small muted" id="versaoApp" style="text-align:center;margin-top:16px">StockFlow ${esc(v.nome)}${v.compilacao ? ' · compilação ' + int(v.compilacao) : ''}</p>`); }).catch(() => {});
   const SC = S.setCfg, sgrid = $('#setGrid');
   const nomeBonito = n => n.charAt(0) + n.slice(1).toLowerCase();
   const tem = (g, l, p) => !!(SC.setores[g] && SC.setores[g][l] && SC.setores[g][l].resp.includes(p));
@@ -1149,9 +1253,14 @@ PAGINAS.config.ligar = () => {
   $('#maisBack').addEventListener('click', fechaMais);
   $$('.sheet-item').forEach(a => a.addEventListener('click', fechaMais));
   document.addEventListener('keydown', e => { if (e.key === 'Escape') fechaMais(); });
+  const salvo = lsGet('eu', null);
+  const rapido = window.SFApp && salvo?.login && !salvo.encerrada && salvo.usuario?.nome &&
+    ['admin','operador'].includes(salvo.usuario.papel) && salvo.loja &&
+    salvo.loja === localStorage.getItem('sf:loja') && localStorage.getItem('sf:sessao');
+  const consulta = () => api('/api/eu', { semRedirect: true, limite: 15000 });
   try {
     let eu;
-    try { eu = await api('/api/eu', { semRedirect: true }); }   // o 401 é tratado aqui, para ficar guardado no aparelho
+    try { eu = rapido ? salvo : await consulta(); }   // o 401 é tratado aqui, para ficar guardado no aparelho
     catch (e) {
       if (e.status === 401) {
         // PIN trocado, pessoa desativada ou sessão vencida: como no sair, a abertura sem rede não volta com essa pessoa (401 ilegível não conta)
@@ -1205,13 +1314,51 @@ PAGINAS.config.ligar = () => {
   $('#atualiza').addEventListener('click', () => { S.resumo = null; rota(); });
   $('#novos').addEventListener('click', () => rota(QUIETO));
   if (!S.admin) $$('[data-r=aprender]').forEach(a => { a.hidden = true; });       // só há o que ver para quem administra
-  setTimeout(() => aquece(true), 2500);
-  Fila.inicia();
-  if (S.login && lsGet('confFila', []).some(x => !x.autorFila && !x.body?.operador))
-    toast('Há pendências antigas sem operador. Revise a conferência antes de apagar dados do aparelho.', 'bad', 9000);
-  Conferencias.sincronizar();
-  api('/api/config').then(x => { lsSet('config', x); setAreas(x.areas, x); }).catch(() => { const x = lsGet('config', null); if (x) setAreas(x.areas, x); });
-  carregaResumo().catch(() => {});
+  function sincroniza() {
+    setTimeout(() => aquece(true), 2500);
+    Fila.inicia();
+    if (S.login && lsGet('confFila', []).some(x => !x.autorFila && !x.body?.operador))
+      toast('Há pendências antigas sem operador. Revise a conferência antes de apagar dados do aparelho.', 'bad', 9000);
+    Conferencias.sincronizar();
+    api('/api/config').then(x => { lsSet('config', x); setAreas(x.areas, x); }).catch(() => { const x = lsGet('config', null); if (x) setAreas(x.areas, x); });
+    carregaResumo().catch(() => {});
+  }
+  // No app, só a interface local fica disponível antes da confirmação.
+  async function confirma() {
+    try {
+      const atual = await consulta();
+      if (lsGet('eu', null)?.encerrada) return false;
+      if (atual.loja !== S.loja) { location.replace('/conectar.html?revalidar=1'); return false; }
+      lsSet('eu', atual);
+      if (!atual.login || atual.usuario?.nome !== S.op || atual.usuario?.papel !== S.usuario.papel) {
+        location.reload();
+        return false;
+      }
+      S.offlineInicio = false;
+      S.confirmando = null;
+      sincroniza();
+      return true;
+    } catch (e) {
+      if (e.status === 401) {
+        S.identificado = false;
+        irPara('/login?volta=' + encodeURIComponent(location.pathname + location.hash));
+      } else if (e.rede || e.status >= 500) {
+        toast('Sem conexão. Suas leituras ficam neste aparelho até a sessão ser confirmada.', '', 6000);
+        const repete = () => {
+          clearTimeout(prazo);
+          window.removeEventListener('online', repete);
+          if (S.identificado && !lsGet('eu', null)?.encerrada) S.confirmando = confirma();
+        };
+        const prazo = setTimeout(repete, 15000);
+        window.addEventListener('online', repete);
+      } else location.replace('/conectar.html?revalidar=1');
+      return false;
+    }
+  }
+  if (rapido || (window.SFApp && S.offlineInicio && localStorage.getItem('sf:sessao'))) {
+    S.offlineInicio = true;
+    S.confirmando = confirma();
+  } else sincroniza();
   if (!location.hash && S.login && !S.admin) location.hash = '#/coletor';   // operador da loja entra direto no coletor
   rota();
   document.dispatchEvent(new Event('sf:pronto'));      // a abertura do app do celular espera por isto (mobile/src/abertura.js)

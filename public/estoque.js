@@ -8,7 +8,7 @@ const EstGrp = (() => {
   const velho = g => g.preco !== null && (g.preco_dias === null || g.preco_dias > ANTIGO);
   const idade = g => (g.preco === null ? '' : g.preco_dias === null ? '<span class="ped velho">sem data</span>'
     : `<span class="ped${g.preco_dias > ANTIGO ? ' velho' : ''}">${g.preco_dias === 0 ? 'hoje' : 'há ' + g.preco_dias + ' d'}</span>`);
-  const precoCel = g => (g.preco === null ? '<button class="sm" data-g="preco">＋ Preço</button>'
+  const precoCel = g => (g.preco === null ? '<button class="sm" data-g="preco" title="Informar preço">sem preço</button>'
     : `<button class="preco-b" data-g="preco" title="Clique para editar o preço" aria-label="Editar preço, hoje ${esc(brl(g.preco))}">${brl(g.preco)}</button>`);
   const confirma = g => (velho(g) ? `<button class="icon subtle sm" data-g="conf" title="Confirmar que o preço está correto" aria-label="Confirmar preço">${ico('check')}</button>` : '');
 

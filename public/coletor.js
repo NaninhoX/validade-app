@@ -44,7 +44,7 @@ const Fila = (() => {
   const faltaCadastro = r => !!r?.semCadastro || /EAN não cadastrado/.test(r?.erro || '');
   async function cadastra(body, r) {           // r: resposta de CadProduto.abre
     if (bloqueado(body)) return;
-    if (r.tipo === 'mesmo') await api('/api/produtos/vincular', { method: 'POST', body: { de: body.ean, para: r.para, alias: true } });
+    if (r.tipo === 'mesmo') await api('/api/produtos/codigo-novo', { method: 'POST', operadorFila: body.operador, body: { de: body.ean, para: r.para, alias: true } });
     const outras = r.tipo === 'erro' ? [] : rejeitados().filter(x => faltaCadastro(x) && x.body.ean === body.ean && x.body.client_id !== body.client_id && !(S.login && x.body.operador !== S.op)).map(x => x.body);
     const novo = r.tipo === 'novo' ? { ...body, nome: r.nome, categoria: r.categoria, marca: r.marca, preco: r.preco ?? body.preco } : r.tipo === 'erro' ? { ...body, ean: r.para } : body;
     for (const b of [novo, ...outras]) { guarda(b); descarta(b); }
@@ -96,6 +96,7 @@ const Fila = (() => {
 
   // uma volta na fila, em ordem; devolve false se precisou parar (sem rede ou falha temporária)
   async function passada() {
+    if (typeof S !== 'undefined' && S.confirmando) return false;
     if (!navigator.onLine) return false;
     for (const body of ler()) {
       // A outra aba pode ter confirmado este lançamento durante a requisição anterior.
@@ -301,6 +302,7 @@ const Coletor = (() => {
     <button data-modo="entrada" aria-pressed="true">Entrada</button><button data-modo="ronda" aria-pressed="false">Ronda</button><button data-modo="auditoria" aria-pressed="false">Auditoria</button>
     <button data-modo="baixa" aria-pressed="false">Baixa</button><button data-modo="busca" aria-pressed="false">Buscar</button>
   </div>
+  ${typeof Assistente === 'undefined' ? '' : Assistente.linha()}
   <section id="m-entrada">
     <div class="seg" role="group" aria-label="Tipo de entrada">
       <button id="tReceber" aria-pressed="true">Receber (soma)</button>
@@ -545,7 +547,7 @@ const Coletor = (() => {
     const adiantado = tipoEntrada !== 'PRECO' && !!cat?.preco;
     if (adiantado) {
       produtoAtual = { offline: true, cadastrado: true, lotes: [], produto: { nome: cat.nome, preco: cat.preco } };
-      box.hidden = false; box.innerHTML = `<b>${esc(cat.nome)}</b><span class="muted small">${brl(cat.preco)} · consultando os lotes…</span>`;
+      box.hidden = false; box.innerHTML = `<b>${esc(cat.nome)}</b><span class="muted small">${cat.preco == null ? 'sem preço' : brl(cat.preco)} · consultando os lotes…</span>`;
       $('#lote').focus();
     }
     let resposta;
@@ -572,7 +574,7 @@ const Coletor = (() => {
     } else {
       const p = produtoAtual.produto;
       box.hidden = false;
-      box.innerHTML = `<b>${esc(p.nome)}</b><span class="muted small">${p.preco ? brl(p.preco) : 'sem preço'}${p.marca ? ' · ' + esc(p.marca) : ''}</span>` +
+      box.innerHTML = `<b>${esc(p.nome)}</b><span class="muted small">${p.preco != null ? brl(p.preco) : 'sem preço'}${p.marca ? ' · ' + esc(p.marca) : ''}</span>` +
         (produtoAtual.lotes.length ? `<div class="chips">${produtoAtual.lotes.map(l => `<button class="lotechip" data-lote="${esc(l.lote)}" data-val="${esc(l.validade)}" data-end="${esc(l.endereco)}">${esc(l.lote)} · ${esc(brData(l.validade))} · ${l.qtd}un · ${esc(l.endereco || 'sem end.')}</button>`).join('')}</div>` : '<span class="muted small">Nenhum lote em estoque.</span>');
       if (mostraPrecoCampo(p) && !adiantado && (tipoEntrada === 'PRECO' || !p.preco)) { $('#pPreco').focus(); return; }
     }
@@ -1063,6 +1065,7 @@ const Coletor = (() => {
     $('#tPreco').addEventListener('click', () => setTipo('PRECO'));
     Auditoria.liga($('#m-auditoria'));
     if (typeof PerguntaDoDia !== 'undefined') PerguntaDoDia.montar($('#perguntaDia'));
+    if (typeof Assistente !== 'undefined') Assistente.ligarLinha();
 
     // câmera
     $$('button.cam').forEach(b => b.addEventListener('click', async () => {

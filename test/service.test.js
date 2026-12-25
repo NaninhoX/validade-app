@@ -743,3 +743,12 @@ test('duas retiradas simultâneas com o mesmo saldo registram um único evento',
   assert.equal(r.itens[0].qtd,7);
   assert.equal(r.hojeRma.length,1);
 });
+
+test('SF-054: vincular pela fila nunca junta produtos já cadastrados', async () => {
+  const db = await novoDb(), para = '7891000000024', de = '7891000000017';
+  await assert.rejects(S.vincularCodigo(db, { de, para, somenteNovo: true }), { status: 409 });
+  assert.equal((await S.getProduto(db, de)).ean, de);
+  const novo = '7891000999999';
+  for (let i = 0; i < 2; i++) await S.vincularCodigo(db, { de: novo, para, somenteNovo: true });
+  assert.equal((await S.getProduto(db, novo)).ean, para);
+});

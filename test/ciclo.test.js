@@ -13,7 +13,7 @@ test.after(async () => (await obter()).close());
 test('o que muda a rotina nasce desligado; valor estragado volta ao padrão', async () => {
   const db = await obter();
   assert.deepEqual(await C.chaves(db), C.PADRAO);
-  assert.deepEqual(Object.entries(C.PADRAO).filter(([, v]) => v).map(([k]) => k), ['diario', 'alarme']);
+  assert.deepEqual(Object.entries(C.PADRAO).filter(([, v]) => v).map(([k]) => k), ['diario', 'alarme', 'assistente']);
   await db.run("INSERT INTO config(chave,valor) VALUES('ciclo','{quebrado')");
   assert.deepEqual(await C.chaves(db), C.PADRAO);
   assert.equal((await C.mudaChaves(db, { vagacega: true })).vagacega, true);

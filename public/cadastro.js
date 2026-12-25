@@ -106,15 +106,15 @@ const CadProduto = (() => {
   function decide({ nome, dados }) {
     return new Promise(resolve => {
       $$('#dlgCad').forEach(d => d.remove());
-      const novoLote = dados.pergunta === 'novo_lote', cands = dados.candidatos || [];
+      const novoLote = dados.pergunta === 'novo_lote', cands = dados.candidatos || [], corr = !!dados.correcao;      // corr: a pessoa corrigiu uma linha já lida
       const dlg = document.createElement('dialog');
       dlg.id = 'dlgCad'; dlg.className = 'cad'; dlg.setAttribute('aria-labelledby', 'cadTitulo'); dlg.setAttribute('aria-describedby', 'cadLoteDica');
-      dlg.innerHTML = `<form method="dialog"><h2 id="cadTitulo">${novoLote ? 'Produto novo neste endereço?' : 'Mesmo lote ou lote novo?'}</h2>
-        <p class="muted small" style="margin:4px 0 12px">${esc(nome || 'Produto')} · você bipou o lote <b>${esc(dados.lote)}</b>, validade <b>${esc(brData(dados.validade))}</b>, <b>${dados.total}</b> un${dados.endereco ? ' em ' + esc(dados.endereco) : ''}.</p>
+      dlg.innerHTML = `<form method="dialog"><h2 id="cadTitulo">${novoLote ? 'Produto novo neste endereço?' : corr ? 'São as mesmas unidades?' : 'Mesmo lote ou lote novo?'}</h2>
+        <p class="muted small" style="margin:4px 0 12px">${esc(nome || 'Produto')} · ${corr ? 'você corrigiu a linha para o' : 'você bipou o'} lote <b>${esc(dados.lote)}</b>, validade <b>${esc(brData(dados.validade))}</b>, <b>${dados.total}</b> un${dados.endereco ? ' em ' + esc(dados.endereco) : ''}.</p>
         ${novoLote ? '<p id="cadLoteDica" style="margin:0 0 6px">Confira a embalagem e escolha o endereço do mapa. Se este item não estiver cadastrado neste local, você pode criar um lote novo com essa quantidade.</p>'
-    : `<p id="cadLoteDica" style="margin:0 0 6px">Compare o código do lote, a validade e o endereço da embalagem. Só escolha corrigir se for o mesmo lote: o saldo anterior será substituído pela quantidade bipada. Se for outro lote, escolha lote novo. Na dúvida, deixe a leitura pendente e confira.</p>
-        <div class="cad-lista" id="cadLista">${cands.map((l, i) => `<div class="cad-c"><div class="cad-n"><b>Lote ${esc(l.lote)} · val. ${esc(brData(l.validade))}</b><div class="xs muted">${l.qtd} un no app${l.endereco ? ' · ' + esc(l.endereco) : ''}</div></div><div class="cad-cb"><button type="button" class="sm" data-i="${i}">É o mesmo lote: corrigir</button></div></div>`).join('')}</div>`}
-        <menu><button type="button" id="cadNao" autofocus>Agora não</button><button type="button" class="primary" id="cadNovo">${novoLote ? 'Criar lote novo' : 'É um lote novo'}</button></menu></form>`;
+    : `<p id="cadLoteDica" style="margin:0 0 6px">${corr ? 'Se são as mesmas unidades, elas saem do registro antigo e ficam só no corrigido. Se são outras, os dois registros continuam e o estoque soma os dois. Na dúvida, escolha “Agora não” e confira na prateleira.</p>' : `Compare o código do lote, a validade e o endereço da embalagem. Só escolha corrigir se for o mesmo lote: o saldo anterior será substituído pela quantidade bipada. Se for outro lote, escolha lote novo. Na dúvida, deixe a leitura pendente e confira.</p>`}
+        <div class="cad-lista" id="cadLista">${cands.map((l, i) => `<div class="cad-c"><div class="cad-n"><b>Lote ${esc(l.lote)} · val. ${esc(brData(l.validade))}</b><div class="xs muted">${l.qtd} un no app${l.endereco ? ' · ' + esc(l.endereco) : ''}</div></div><div class="cad-cb"><button type="button" class="${corr ? 'primary' : 'sm'}" data-i="${i}">${corr ? 'São as mesmas: corrigir' : 'É o mesmo lote: corrigir'}</button></div></div>`).join('')}</div>`}
+        <menu><button type="button" id="cadNao" autofocus>Agora não</button><button type="button" ${corr ? '' : 'class="primary"'} id="cadNovo">${novoLote ? 'Criar lote novo' : corr ? 'São outras' : 'É um lote novo'}</button></menu></form>`;
       document.body.appendChild(dlg);
       let feito = false;
       const fim = v => { if (feito) return; feito = true; try { dlg.close(); } catch { /* já fechado */ } dlg.remove(); resolve(v); };

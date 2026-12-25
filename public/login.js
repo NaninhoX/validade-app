@@ -26,7 +26,13 @@
     if (pin.length < 6 || pin.length > 8) { falha('O PIN tem de 6 a 8 números (você digitou ' + pin.length + ').'); return $('#pin').focus(); }
     $('#ok').disabled = true;
     try {
-      const u = await api('/api/login', { method: 'POST', body: { nome, pin }, semRedirect: true });
+      const chave = n => 'sf:aparelho:' + n.trim().toUpperCase().replace(/\s+/g, ' ');
+      const aparelho = lsGet(chave(nome), '');
+      const u = await api('/api/login', { method: 'POST', body: { nome, pin, aparelho }, semRedirect: true });
+      if (u.aparelho) {
+        lsSet(chave(nome), u.aparelho);
+        lsSet(chave(u.nome), u.aparelho);
+      }
       if (window.SFApp) SFApp.entrou(u.token);
       lsSet('ultimoNome', u.nome);
       // O PIN foi aceito: guarda quem entrou já aqui. Se a rede cair antes de o painel abrir, o aparelho não volta para esta tela.
