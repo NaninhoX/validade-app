@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1b1b1b">
 <script src="tema.js"></script>
 <link rel="preload" href="vendor/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -19,6 +19,8 @@
 <link rel="stylesheet" href="planograma.css">
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="complementos.css">
+<link rel="stylesheet" href="mapa-toque.css">
+<link rel="stylesheet" href="ciclo/ciclo.css">
 </head>
 <body>
 <div class="app">
@@ -37,6 +39,7 @@
       <div class="nav-grp">Acompanhamento</div>
       <a class="nav sec" href="#/tv" data-r="tv"><span class="ic" id="i-tv"></span><span class="lbl">Modo TV</span><span class="lbl-s">TV</span></a>
       <a class="nav sec" href="#/mov" data-r="mov"><span class="ic" id="i-mov"></span><span class="lbl">Movimentações</span><span class="lbl-s">Mov.</span></a>
+      <a class="nav sec" href="#/aprender" data-r="aprender"><span class="ic" id="i-aprender"></span><span class="lbl">Aprendizado</span><span class="lbl-s">Aprend.</span></a>
       <div class="nav-grp">Sistema</div>
       <a class="nav sec" href="#/config" data-r="config"><span class="ic" id="i-config"></span><span class="lbl">Configurações</span><span class="lbl-s">Config.</span></a>
       <button class="nav mais" id="maisBtn" aria-haspopup="true" aria-expanded="false"><span class="ic" id="i-mais"></span><span class="lbl-s">Mais</span></button>
@@ -50,7 +53,7 @@
       <button class="icon subtle" id="menuBtn" aria-label="Recolher menu" title="Recolher menu" aria-expanded="true"></button>
       <button class="icon subtle" id="voltar" aria-label="Voltar" hidden></button>
       <div class="title"><h1 id="tTitulo">Visão geral</h1><p id="tSub"></p></div>
-      <button class="sync" id="sync" title="Situação do envio dos lançamentos"><span class="dot-s"></span><span id="syncTxt">Online</span></button>
+      <button class="sync pend" id="sync" title="Situação do envio dos lançamentos"><span class="dot-s"></span><span id="syncTxt">Conectando</span></button>
       <button class="icon hide-m" id="atualiza" title="Atualizar"></button>
       <div class="menu-wrap hide-m">
         <button class="icon subtle" id="aparBtn" title="Aparência" aria-label="Aparência" aria-haspopup="true" aria-expanded="false"></button>
@@ -70,6 +73,7 @@
         </div>
       </div>
     </header>
+    <button type="button" id="novos" hidden>Há dados novos. Atualizar</button>
     <main class="page" id="view" tabindex="-1"></main>
   </div>
 </div>
@@ -80,8 +84,10 @@
   <a class="sheet-item" href="#/planograma" data-r="planograma" role="menuitem"><span id="m-planograma"></span>Layout da loja</a>
   <a class="sheet-item" href="#/tv" data-r="tv" role="menuitem"><span id="m-tv"></span>Modo TV</a>
   <a class="sheet-item" href="#/mov" data-r="mov" role="menuitem"><span id="m-mov"></span>Movimentações</a>
+  <a class="sheet-item" href="#/aprender" data-r="aprender" role="menuitem"><span id="m-aprender"></span>Aprendizado</a>
   <a class="sheet-item" href="#/config" data-r="config" role="menuitem"><span id="m-config"></span>Configurações</a>
   <a class="sheet-item" href="/api/export.xlsx" download role="menuitem"><span id="m-export"></span>Exportar .xlsx</a>
+  <div class="sheet-esc" role="group" aria-label="Tamanho da tela"><span>Tamanho</span><div class="seg" id="segEscala"><button type="button" data-v="100" aria-pressed="false">100%</button><button type="button" data-v="90" aria-pressed="true">90%</button><button type="button" data-v="80" aria-pressed="false">80%</button></div></div>
   <button class="sheet-item" id="maisSair" role="menuitem" hidden><span id="m-sair"></span>Sair</button>
 </div>
 
@@ -101,6 +107,21 @@
 <script src="geom.js"></script>
 <script src="mapa3d.js"></script>
 <script src="mapa.js"></script>
+<script src="ciclo/base.js"></script>
+<script src="ciclo/diario.js"></script>
+<script src="ciclo/vagacega.js"></script>
+<script src="ciclo/placar.js"></script>
+<script src="ciclo/memoria.js"></script>
+<script src="ciclo/disputa.js"></script>
+<script src="ciclo/gemeo.js"></script>
+<script src="ciclo/alarme.js"></script>
+<script src="ciclo/recibo.js"></script>
+<script src="ciclo/ensaio.js"></script>
+<script src="ciclo/validade.js"></script>
+<script src="ciclo/tempo.js"></script>
+<script src="ciclo/pergunta.js"></script>
+<script src="ciclo/meta.js"></script>
+<script src="ciclo/rede.js"></script>
 <script src="auditoria.js"></script>
 <script src="coletor.js"></script>
 <script src="folha.js"></script>

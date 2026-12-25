@@ -13,9 +13,12 @@
   @page { size: A4; margin: 10mm; }
   * { box-sizing: border-box; }
   body { margin: 0; background: #f0f0f0; color: #242424; font: 400 11px/1.35 Roboto, "Segoe UI", system-ui, sans-serif; }
-  .barra { display: flex; gap: 10px; justify-content: center; padding: 12px; position: sticky; top: 0; background: #f0f0f0; }
+  .barra { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: center; padding: 12px; position: sticky; top: 0; background: #f0f0f0; }
   .barra button, .barra a { font: 500 14px Roboto, sans-serif; min-height: 40px; padding: 0 18px; border-radius: 8px; border: 1px solid #1b1b1b; background: #fff; color: #1b1b1b; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
   .barra .p { background: #1b1b1b; color: #fff; }
+  .barra button:disabled { opacity: .5; cursor: not-allowed; }
+  .barra p { flex-basis: 100%; text-align: center; font-size: 12px; margin: 0; }
+  .barra :focus-visible { outline: 2px solid #1b1b1b; outline-offset: 3px; }
   .folha { width: 210mm; min-height: 297mm; margin: 0 auto 20px; background: #fff; padding: 10mm; }
   header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #1b1b1b; padding-bottom: 6px; }
   h1 { font: 700 18px Roboto, sans-serif; margin: 0; color: #1b1b1b; }
@@ -54,7 +57,7 @@
 </style>
 </head>
 <body>
-<div class="barra"><button class="p" id="imprime">Imprimir ou salvar em PDF</button><a href="/">Voltar ao app</a></div>
+<div class="barra"><button class="p" id="imprime" disabled aria-describedby="relAjuda">Imprimir ou salvar em PDF</button><a href="/">Voltar ao app</a><p id="relAjuda" role="status">Carregando o relatório. Aguarde.</p></div>
 <main class="folha" id="folha"><p class="vazio">Carregando…</p></main>
 <script src="common.js"></script>
 <script src="briefing.js"></script>

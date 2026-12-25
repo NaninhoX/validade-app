@@ -1,0 +1,7 @@
+/* Mapa em tela de toque: alvos de pelo menos 44 x 44 px. Carregar depois de app.css. No computador nada muda. */
+@media (pointer: coarse) {
+  .map-line .seg button { min-width: var(--toque, 44px); }
+  .map-line .map-edit summary, .map-edit > div button { min-width: var(--toque, 44px); min-height: var(--toque, 44px); }
+  .map-extra button, .map-extra input[type=range] { min-height: var(--toque, 44px); }
+  .map-line .map-edit summary { padding-block: 12px; }   /* o texto fica no meio do alvo */
+}

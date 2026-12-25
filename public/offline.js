@@ -6,11 +6,13 @@
 // pequeno armazém chave-valor em IndexedDB (o catálogo de 15 mil produtos não cabe com folga no localStorage)
 const Local = (() => {
   let abrindo = null;
+  // App do celular com troca de loja pela metade: o catálogo guardado pode ser da outra loja (mobile/src/sfapp.js).
+  const limpando = () => !!window.SFApp?.limpando?.();
   const abre = () => abrindo || (abrindo = new Promise((ok, erro) => {
     if (!window.indexedDB) return erro(new Error('sem IndexedDB'));
     const r = indexedDB.open('validade', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('kv');
-    r.onsuccess = () => ok(r.result);
+    r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); abrindo = null; }; ok(r.result); };   // outra tela vai apagar o banco: solta
     r.onerror = () => erro(r.error);
   }));
   const tx = async (modo, fn) => {
@@ -22,8 +24,8 @@ const Local = (() => {
     });
   };
   return {
-    get: async k => { try { return await tx('readonly', s => s.get(k)); } catch { return lsGet('kv:' + k, undefined); } },
-    set: async (k, v) => { try { await tx('readwrite', s => s.put(v, k)); } catch { lsSet('kv:' + k, v); } },
+    get: async k => { if (limpando()) return undefined; try { return await tx('readonly', s => s.get(k)); } catch { return lsGet('kv:' + k, undefined); } },
+    set: async (k, v) => { if (limpando()) return; try { await tx('readwrite', s => s.put(v, k)); } catch { lsSet('kv:' + k, v); } },
   };
 })();
 

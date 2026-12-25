@@ -1,6 +1,6 @@
 // Produto não cadastrado: achar o parecido (mesmos últimos 6 dígitos do código, ou parte do nome) ou cadastrar na hora.
 // Serve para conferências, estoque e qualquer tela que encontre um código sem produto.
-//   abre({ ean })      -> null | { tipo: 'novo', nome, marca, preco } | { tipo: 'mesmo', para, nome } | { tipo: 'erro', para, nome }
+//   abre({ ean })      -> null | { tipo: 'novo', nome, marca, categoria, preco } | { tipo: 'mesmo', para, nome } | { tipo: 'erro', para, nome }
 //   'mesmo' = é o mesmo produto com outro código de barras (guarda o código); 'erro' = o código foi lido ou digitado errado (só corrige).
 //   escolher(lista)    -> o item escolhido ou null (para quando o final digitado bate com mais de um produto)
 const CadProduto = (() => {
@@ -12,13 +12,28 @@ const CadProduto = (() => {
   }
   const linhaCand = (c, i, acoes) => `<div class="cad-c"><div class="cad-n"><b>${esc(c.nome || c.ean)}</b><div class="xs muted">${esc(c.ean)}${c.marca ? ' · ' + esc(c.marca) : ''}${c.lotes ? ' · ' + c.lotes + (c.lotes > 1 ? ' lotes' : ' lote') + ' em estoque' : ''}</div></div><div class="cad-cb">${acoes(i)}</div></div>`;
 
+  // As categorias configuradas já estão na sessão, inclusive offline. Não depende de API de admin.
+  function categoriasSugeridas() {
+    const config = (typeof S !== 'undefined' && S.cfg) || (typeof lsGet !== 'undefined' ? lsGet('config', null) : null);
+    const faixas = config?.faixas;
+    const nomes = new Map();
+    for (const f of faixas || []) for (const c of f.categorias || []) {
+      if (typeof c.nome !== 'string') continue;
+      const nome = c.nome.trim().replace(/\s+/g, ' ');
+      const chave = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+      if (nome && !nomes.has(chave)) nomes.set(chave, nome);
+    }
+    return [...nomes.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }
+
   function abre({ ean, aviso }) {
     return new Promise(resolve => {
       $$('#dlgCad').forEach(d => d.remove());
       const dlg = document.createElement('dialog');
-      dlg.id = 'dlgCad'; dlg.className = 'cad';
+      dlg.id = 'dlgCad'; dlg.className = 'cad'; dlg.setAttribute('aria-labelledby', 'cadTitulo');
+      const categorias = categoriasSugeridas();
       dlg.innerHTML = `<form method="dialog" id="cadForm">
-        <h2>Produto não cadastrado</h2>
+        <h2 id="cadTitulo">Produto não cadastrado</h2>
         <p class="muted small" style="margin:4px 0 14px">Código ${esc(ean)}${aviso ? ' · ' + esc(aviso) : ''}</p>
         <div class="cad-sec"><b>Parece algum destes?</b>
           <div class="xs muted" style="margin:2px 0 8px">Mesmos últimos 6 dígitos do código. Dá para digitar outro final ou parte do nome.</div>
@@ -26,6 +41,9 @@ const CadProduto = (() => {
           <div class="cad-lista" id="cadLista"><div class="xs muted">Procurando…</div></div></div>
         <div class="cad-sec"><b>Ou cadastrar como produto novo</b>
           <div style="margin-top:8px"><label class="f" for="cadNome">Nome do produto</label><input id="cadNome" autocomplete="off"></div>
+          <label class="f" for="cadCategoria" style="margin-top:14px">Categoria (opcional)</label><input id="cadCategoria" maxlength="60" placeholder="Ex.: Higiene" autocomplete="off" aria-describedby="cadCategoriaDica"${categorias.length ? ' list="cadCategorias"' : ''}>
+          ${categorias.length ? '<datalist id="cadCategorias">' + categorias.map(c => '<option value="' + esc(c) + '"></option>').join('') + '</datalist>' : ''}
+          <p class="xs muted" id="cadCategoriaDica">Use a categoria do produto para aplicar as regras de desconto da loja. Você também pode deixar vazio e preencher depois.</p>
           <div class="cad-2"><div><label class="f" for="cadMarca">Marca (opcional)</label><input id="cadMarca" autocomplete="off"></div>
             <div><label class="f" for="cadPreco">Preço (opcional)</label><input id="cadPreco" inputmode="decimal" autocomplete="off" placeholder="39,90"></div></div></div>
         <menu><button type="button" id="cadNao">Agora não</button><button type="button" class="primary" id="cadNovo">Cadastrar como novo</button></menu></form>`;
@@ -43,7 +61,7 @@ const CadProduto = (() => {
         const r = q.length >= 3 ? await procura(q, ean) : [];
         if (n !== seq || feito) return;
         lista = r || []; desenhaLista();
-        if (!lista.length && !$('#cadNome', dlg).value) $('#cadNome', dlg).focus();
+        if (!lista.length && !$('#cadNome', dlg).value && (document.activeElement === $('#cadBusca', dlg) || document.activeElement === dlg)) $('#cadNome', dlg).focus();
       };
       $('#cadBusca', dlg).addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(busca, 250); });
       $('#cadLista', dlg).addEventListener('click', e => {
@@ -55,12 +73,12 @@ const CadProduto = (() => {
         if (!nome) { toast('Informe o nome do produto', 'bad', 2500); return $('#cadNome', dlg).focus(); }
         const bruto = $('#cadPreco', dlg).value.trim(), preco = bruto ? parsePreco(bruto) : undefined;
         if (bruto && (preco === null || Number.isNaN(preco))) { toast('Preço inválido. Ex.: 39,90', 'bad', 3000); return $('#cadPreco', dlg).focus(); }
-        fim({ tipo: 'novo', nome, marca: $('#cadMarca', dlg).value.trim() || undefined, preco });
+        fim({ tipo: 'novo', nome, categoria: $('#cadCategoria', dlg).value.trim() || undefined, marca: $('#cadMarca', dlg).value.trim() || undefined, preco });
       };
       $('#cadNovo', dlg).addEventListener('click', novo);
       $('#cadNao', dlg).addEventListener('click', () => fim(null));
       dlg.addEventListener('cancel', e => { e.preventDefault(); fim(null); });
-      dlg.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('#cadNome, #cadMarca, #cadPreco')) { e.preventDefault(); novo(); } });
+      dlg.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('#cadNome, #cadCategoria, #cadMarca, #cadPreco')) { e.preventDefault(); novo(); } });
       dlg.showModal();
       busca();
     });
@@ -90,13 +108,13 @@ const CadProduto = (() => {
       $$('#dlgCad').forEach(d => d.remove());
       const novoLote = dados.pergunta === 'novo_lote', cands = dados.candidatos || [];
       const dlg = document.createElement('dialog');
-      dlg.id = 'dlgCad'; dlg.className = 'cad';
-      dlg.innerHTML = `<form method="dialog"><h2>${novoLote ? 'Produto novo neste endereço?' : 'Mesmo lote ou lote novo?'}</h2>
+      dlg.id = 'dlgCad'; dlg.className = 'cad'; dlg.setAttribute('aria-labelledby', 'cadTitulo'); dlg.setAttribute('aria-describedby', 'cadLoteDica');
+      dlg.innerHTML = `<form method="dialog"><h2 id="cadTitulo">${novoLote ? 'Produto novo neste endereço?' : 'Mesmo lote ou lote novo?'}</h2>
         <p class="muted small" style="margin:4px 0 12px">${esc(nome || 'Produto')} · você bipou o lote <b>${esc(dados.lote)}</b>, validade <b>${esc(brData(dados.validade))}</b>, <b>${dados.total}</b> un${dados.endereco ? ' em ' + esc(dados.endereco) : ''}.</p>
-        ${novoLote ? '<p style="margin:0 0 6px">O app não tinha este produto neste endereço. Criar um lote novo com essa quantidade?</p>'
-    : `<p style="margin:0 0 6px">O app já tem este produto aqui. Se for o mesmo lote com o dado errado, é só corrigir: o saldo passa a ser o que você bipou.</p>
+        ${novoLote ? '<p id="cadLoteDica" style="margin:0 0 6px">Confira a embalagem e escolha o endereço do mapa. Se este item não estiver cadastrado neste local, você pode criar um lote novo com essa quantidade.</p>'
+    : `<p id="cadLoteDica" style="margin:0 0 6px">Compare o código do lote, a validade e o endereço da embalagem. Só escolha corrigir se for o mesmo lote: o saldo anterior será substituído pela quantidade bipada. Se for outro lote, escolha lote novo. Na dúvida, deixe a leitura pendente e confira.</p>
         <div class="cad-lista" id="cadLista">${cands.map((l, i) => `<div class="cad-c"><div class="cad-n"><b>Lote ${esc(l.lote)} · val. ${esc(brData(l.validade))}</b><div class="xs muted">${l.qtd} un no app${l.endereco ? ' · ' + esc(l.endereco) : ''}</div></div><div class="cad-cb"><button type="button" class="sm" data-i="${i}">É o mesmo lote: corrigir</button></div></div>`).join('')}</div>`}
-        <menu><button type="button" id="cadNao">Agora não</button><button type="button" class="primary" id="cadNovo">${novoLote ? 'Criar lote novo' : 'É um lote novo'}</button></menu></form>`;
+        <menu><button type="button" id="cadNao" autofocus>Agora não</button><button type="button" class="primary" id="cadNovo">${novoLote ? 'Criar lote novo' : 'É um lote novo'}</button></menu></form>`;
       document.body.appendChild(dlg);
       let feito = false;
       const fim = v => { if (feito) return; feito = true; try { dlg.close(); } catch { /* já fechado */ } dlg.remove(); resolve(v); };

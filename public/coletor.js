@@ -8,38 +8,89 @@ const Fila = (() => {
   const grava = (chave, valor) => localStorage.setItem(chave, JSON.stringify(valor));
   const guarda = body => grava('fila', [...ler(), body]);
   const enviarLeitura = async body => {
-   const r = await api('/api/leituras', {
-    method: 'POST', body: { ...body, conferir_operador: true }, tentativas: 0, semRedirect: true,
-    limite: 20000,        // envio pendurado não segura a fila; repetir é seguro porque o client_id é o mesmo
-   });
+   let r;
+   try {
+    r = await api('/api/leituras', {
+     method: 'POST', body: { ...body, conferir_operador: true }, tentativas: 0, semRedirect: true,
+     limite: 20000,        // envio pendurado não segura a fila; repetir é seguro porque o client_id é o mesmo
+    });
+   } catch (e) {
+    if (e.status === 401) marcaSessao(true); else if (!adiavel(e)) marcaSessao(false);
+    throw e;
+   }
    if (r?.ok !== true) throw new Error('Resposta inesperada do servidor.');   // sem confirmação, a leitura continua no aparelho
+   marcaSessao(false);
    return r;
   };
   // recusa definitiva só quando o StockFlow explica o motivo; 402 ou 404 de hospedagem ou proxy é problema passageiro
   const adiavel = e => !e.status || !e.dados?.erro || [401, 403, 408, 425, 429].includes(e.status) || e.status >= 500;
   const remove = body => grava('fila', ler().filter(item => item.client_id !== body.client_id));
-  const descarta = body => { grava('rejeitados', rejeitados().filter(item => item.body.client_id !== body.client_id)); atualiza(); };
+  // Recusado de outra pessoa fica guardado: só o autor descarta ou tenta de novo.
+  const bloqueado = body => {
+    const autor = (rejeitados().find(r => r.body.client_id === body.client_id)?.body || body).operador;
+    if (typeof S === 'undefined' || !S.login || !autor || autor === S.op) return false;
+    toast(`Este lançamento é de ${autor}. Só essa pessoa pode corrigir, reenviar ou descartar.`, 'bad', 6000);
+    return true;
+  };
+  const descarta = body => { if (bloqueado(body)) return; grava('rejeitados', rejeitados().filter(item => item.body.client_id !== body.client_id)); atualiza(); };
 
-  const revisar = r => r?.conflito || /layout.*mudou|saldo mudou|conte de novo/i.test(r?.erro || '');
+  // Uma leitura recusada pelo destino físico precisa de endereço novo, não do mesmo envio.
+  const revisar = r => r?.conflito || /layout.*mudou|saldo mudou|conte de novo|não existe no mapa atual da loja|endereço "[^\r\n]*" fora do padrão/i.test(r?.erro || '');
   const refaz = body => {
-    if (revisar(rejeitados().find(r => r.body.client_id === body.client_id))) return;
+    if (bloqueado(body) || revisar(rejeitados().find(r => r.body.client_id === body.client_id))) return;
     guarda(body); descarta(body); enviar(); };   // recusado volta para a fila com o mesmo client_id
 
+  // Produto sem cadastro: repetir o envio não resolve. A pessoa diz qual é o produto e a mesma leitura segue.
+  const faltaCadastro = r => !!r?.semCadastro || /EAN não cadastrado/.test(r?.erro || '');
+  async function cadastra(body, r) {           // r: resposta de CadProduto.abre
+    if (bloqueado(body)) return;
+    if (r.tipo === 'mesmo') await api('/api/produtos/vincular', { method: 'POST', body: { de: body.ean, para: r.para, alias: true } });
+    const outras = r.tipo === 'erro' ? [] : rejeitados().filter(x => faltaCadastro(x) && x.body.ean === body.ean && x.body.client_id !== body.client_id && !(S.login && x.body.operador !== S.op)).map(x => x.body);
+    const novo = r.tipo === 'novo' ? { ...body, nome: r.nome, categoria: r.categoria, marca: r.marca, preco: r.preco ?? body.preco } : r.tipo === 'erro' ? { ...body, ean: r.para } : body;
+    for (const b of [novo, ...outras]) { guarda(b); descarta(b); }
+    await enviar();
+  }
+
   const pendencias = () => ler().length + lsGet('confFila', []).length + lsGet('confRondas', []).length;
+  // Sessão vencida (401): a fila fica como está, a tela avisa e o login só abre com um toque.
+  let vencida = false;
+  const aEnviar = () => {            // o que sobe quando esta pessoa entrar de novo
+    if (typeof S === 'undefined' || !S.login) return pendencias();
+    return ler().filter(i => i.operador === S.op).length
+      + lsGet('confFila', []).filter(i => (i.autorFila || i.body?.operador) === S.op).length
+      + lsGet('confRondas', []).filter(i => i.operador === S.op).length;
+  };
+  const textoSessao = n => `Sua sessão terminou. Entre de novo para enviar ${n} lançamento(s).`;
+  const entrar = () => irPara('/login?volta=' + encodeURIComponent(location.pathname + location.hash));
+  function marcaSessao(v) {
+    if (vencida === v) return;
+    vencida = v;                     // avisa só na virada; a espera deixa este aviso por cima do "salvo no aparelho"
+    if (v) setTimeout(() => { const n = aEnviar(); if (vencida && n) toast(textoSessao(n), 'bad', 8000); }, 0);
+  }
+
   function atualiza() {
     const n = pendencias(), p = $('#sync'), t = $('#syncTxt');
-    const recusados = rejeitados().length;
+    const recusados = rejeitados().length, sessao = vencida ? aEnviar() : 0;
+    const aviso = $('#sessao');
+    if (aviso) {
+      aviso.hidden = !sessao;
+      const html = sessao ? `${esc(textoSessao(sessao))} <button class="sm">Entrar de novo</button>` : '';
+      if (aviso.innerHTML !== html) aviso.innerHTML = html;      // não repete o anúncio a cada volta da fila
+      aviso.onclick = e => { if (e.target.closest('button')) entrar(); };
+    }
     if (p) {
       const semRede = typeof Rede !== 'undefined' && Rede.falhou;
-      p.className = 'sync' + (!navigator.onLine || recusados || semRede ? ' off' : n ? ' pend' : '');
-      t.textContent = !navigator.onLine ? `Offline${n ? ' · ' + n : ''}` : recusados ? `${recusados} recusado(s)` : semRede ? `Sem conexão${n ? ' · ' + n : ''}` : n ? `${n} no aparelho` : 'Online';
+      p.className = 'sync' + (!navigator.onLine || sessao || recusados || semRede ? ' off' : n ? ' pend' : '');
+      t.textContent = !navigator.onLine ? `Offline${n ? ' · ' + n : ''}` : sessao ? `Entrar de novo · ${sessao}` : recusados ? `${recusados} a resolver` : semRede ? `Sem conexão${n ? ' · ' + n : ''}` : n ? `${n} no aparelho` : 'Online';
     }
     const rej = rejeitados(), box = $('#rejeitados');
     if (box) {
       box.hidden = !rej.length;
-      box.innerHTML = rej.length ? `<b>${rej.length} lançamento(s) recusado(s)</b>` + rej.map(r => `<div style="margin-top:8px">${esc(r.rotulo || r.body.ean || 'lote ' + r.body.lote_id)} — ${esc(r.erro)} ${revisar(r)
+      box.innerHTML = rej.length ? `<b>${rej.length === 1 ? '1 leitura espera' : rej.length + ' leituras esperam'} você</b>` + rej.map(r => `<div class="rej-i"><span>${esc(r.rotulo || r.body.ean || 'lote ' + r.body.lote_id)}: ${faltaCadastro(r) ? 'este produto ainda não está cadastrado. A leitura está guardada.' : esc(r.erro)}</span> ${faltaCadastro(r)
+        ? `<button class="sm primary" data-cadastra="${esc(r.body.client_id)}">Cadastrar e enviar</button>`
+        : revisar(r)
         ? `<button class="sm" data-revisar="${esc(r.body.client_id)}">Conferir endereço</button>`
-        : `<button class="sm" data-refaz="${esc(r.body.client_id)}">tentar de novo</button>`} <button class="sm" data-descarta="${esc(r.body.client_id)}">descartar</button></div>`).join('') : '';
+        : `<button class="sm" data-refaz="${esc(r.body.client_id)}">Tentar de novo</button>`} <button class="sm" data-descarta="${esc(r.body.client_id)}">Descartar</button></div>`).join('') : '';
     }
   }
 
@@ -59,7 +110,7 @@ const Fila = (() => {
         if (adiavel(e)) return false;
         const rej = rejeitados();
         if (!rej.some(item => item.body.client_id === body.client_id)) {
-          rej.push({ body, erro: e.message, conflito: e.status === 409 && ['CONTAGEM', 'AJUSTE'].includes(body.tipo), rotulo: rotulos.get(body.client_id) });
+          rej.push({ body, erro: e.message, semCadastro: e.status === 422 && !body.nome, conflito: e.status === 409 && ['CONTAGEM', 'AJUSTE'].includes(body.tipo), rotulo: rotulos.get(body.client_id) });
           grava('rejeitados', rej);
         }
         remove(body);
@@ -69,7 +120,7 @@ const Fila = (() => {
       donos.delete(body.client_id); rotulos.delete(body.client_id);
       atualiza();
       if (dono) dono(resposta);
-      else if (resposta.erro) toast('Lançamento recusado: ' + resposta.erro.message, 'bad', 8000);
+      else if (resposta.erro) toast(resposta.erro.status === 422 && !body.nome ? `Falta cadastrar o produto ${body.ean}. Resolva no Coletor.` : 'Lançamento recusado: ' + resposta.erro.message, 'bad', 8000);
       else if (resposta.r?.avisos?.length) toast(resposta.r.avisos.join(' · '));
     }
     return true;
@@ -109,6 +160,7 @@ const Fila = (() => {
     window.addEventListener('storage', atualiza);
     $('#sync').addEventListener('click', async () => {
       await enviar();
+      if (vencida && navigator.onLine && aEnviar()) return entrar();
       if (typeof Conferencias !== 'undefined') await Conferencias.sincronizar();
       atualiza();
       const n = pendencias();
@@ -124,13 +176,14 @@ const Fila = (() => {
     atualiza(); enviar();
   }
 
-  return { ler, rejeitados, atualiza, enviar, inicia, guarda, enviarLeitura, adiavel, despacha, descarta, refaz, revisar };
+  return { ler, rejeitados, atualiza, enviar, inicia, guarda, enviarLeitura, adiavel, despacha, descarta, refaz, cadastra, revisar, bloqueado, sessao: v => { marcaSessao(v); atualiza(); }, vencida: () => vencida };
 })();
 
 const Coletor = (() => {
   let modo = 'entrada', tipoEntrada = 'RECEBIMENTO', produtoAtual = null;
   let rondaLayout = '', baixaLayout = '';          // versão do layout da lista que a pessoa está vendo (servidor antigo não manda)
   let rondaItens = [], rondaFeitos = new Set(), bipados = new Set(), rondaEnd = '', rondaTs = 0, rondaChave = '';
+  let tempoN = null, tempoTela = null;                 // quantos endereços cabem no tempo que a pessoa disse ter
   let turno = lsGet('turno', null), emTurno = -1;      // ronda do dia (guardada no aparelho até o fim do dia)
   let VALMIN = 0, MINHAS = [];       // validade mínima no recebimento; setores (gôndola-lado) sob responsabilidade de quem está logado
   let CFG = null, ultimo = null, ultimoLote = null, ultimoTally = null, undoTimer, ac;
@@ -158,6 +211,17 @@ const Coletor = (() => {
     let todos = lsGet('passos', []);
     for (const l of lotes) { const k = chaveLote(l), ids = passosDe(l); todos = [...todos.filter(p => p[0] !== k), [k, [...ids, id].slice(-20)]]; }
     lsSet('passos', todos.slice(-300));
+  }
+
+  // "Completei outra caixa": repetir depois de uma falha usa o mesmo código, e o servidor não move duas vezes.
+  // Mudou o que a tela mostra dos lotes, é outro pedido.
+  function idMistura(origem, destino, qtd) {
+    const chave = [nome(), ...[origem, destino].flatMap(l => [l.id, l.qtd, l.atualizado_em]), qtd].join('|');
+    const antes = lsGet('mistura', null);
+    if (antes?.chave === chave) return antes.id;
+    const id = uuid();
+    lsSet('mistura', { chave, id });
+    return id;
   }
 
   // ---------- som / vibração ----------
@@ -194,7 +258,7 @@ const Coletor = (() => {
     guardaPasso(lotes, body.client_id);
     const tarde = ({ r, erro }) => {
       if (erro) {
-        beep(false); toast(`Recusado pelo servidor: ${rotulo || body.ean || ''} — ${erro.message}`, 'bad', 8000);
+        beep(false); toast(erro.status === 422 && !body.nome ? `Falta cadastrar ${rotulo || body.ean}. A leitura está guardada: resolva no Coletor.` : `Recusado pelo servidor: ${rotulo || body.ean || ''} — ${erro.message}`, 'bad', 8000);
         recusado?.();
         return;
       }
@@ -231,36 +295,42 @@ const Coletor = (() => {
   // ---------- HTML ----------
   function html() {
     return `<div class="cwrap">
+  <div id="sessao" class="rej" role="alert" hidden></div>
   <div id="rejeitados" class="rej" role="alert" hidden></div>
   <div class="seg cmodes" role="group" aria-label="Modo do coletor">
     <button data-modo="entrada" aria-pressed="true">Entrada</button><button data-modo="ronda" aria-pressed="false">Ronda</button><button data-modo="auditoria" aria-pressed="false">Auditoria</button>
     <button data-modo="baixa" aria-pressed="false">Baixa</button><button data-modo="busca" aria-pressed="false">Buscar</button>
   </div>
   <section id="m-entrada">
-    <div class="seg" style="width:100%;margin-bottom:16px" role="group" aria-label="Tipo de entrada">
-      <button id="tReceber" aria-pressed="true" style="flex:1;min-height:40px">Receber (soma)</button>
-      <button id="tContar" aria-pressed="false" style="flex:1;min-height:40px">Contar (define)</button>
-      <button id="tPreco" aria-pressed="false" style="flex:1;min-height:40px">Só preço</button>
+    <div class="seg" role="group" aria-label="Tipo de entrada">
+      <button id="tReceber" aria-pressed="true">Receber (soma)</button>
+      <button id="tContar" aria-pressed="false">Contar (define)</button>
+      <button id="tPreco" aria-pressed="false">Só preço</button>
     </div>
     <div class="f-wrap fx"><label class="f" for="end"><span class="step">1</span>Endereço</label>
-      <div class="end-box"><div class="in"><input id="end" list="listaEnd" autocomplete="off" autocapitalize="characters" placeholder="digite ou leia: 1-B-3"><button class="cam" data-cam="end" aria-label="Ler etiqueta do endereço">${ico('camera', 24)}</button></div>
-      <details class="end-lista" id="endLista"${matchMedia('(max-width: 900px)').matches ? '' : ' open'}><summary>Escolher na lista</summary><div id="endChips" aria-label="Escolha o endereço" style="display:grid;gap:10px"></div></details></div><datalist id="listaEnd"></datalist>
-      <div class="xs muted" id="endDesc" style="margin-top:8px;min-height:18px"></div></div>
+      <div class="end-box"><div class="in"><input id="end" list="listaEnd" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="endDesc endFonte" placeholder="Digite ou leia: 1-A-1"><button class="cam" data-cam="end" aria-label="Ler etiqueta do endereço">${ico('camera', 24)}</button></div>
+      <div class="xs muted end-estado" id="endDesc" role="status"></div>
+      <div class="xs muted" id="endFonte" hidden></div>
+      <details class="end-lista" id="endLista"${matchMedia('(max-width: 900px)').matches ? '' : ' open'}><summary>Escolher na planta</summary><div id="endChips"></div></details>
+      <details class="coletor-ajuda"><summary><span aria-hidden="true">?</span> Como ler um endereço</summary><p>Em 1-A-1, o primeiro número é a gôndola, A é o lado e o último número é o módulo. Para pontas e pallets, use o código da etiqueta ou escolha na planta. Sem câmera, digite o código no campo.</p></details></div><datalist id="listaEnd"></datalist></div>
     <div class="f-wrap"><label class="f" for="ean"><span class="step">2</span>Código de barras (EAN)</label>
       <div class="in"><input id="ean" inputmode="numeric" autocomplete="off" placeholder="bipe ou use a câmera"><button class="cam" data-cam="ean" aria-label="Ler código pela câmera">${ico('camera', 24)}</button></div></div>
     <div id="prod" class="prod" hidden></div>
     <div id="cadRapido" hidden>
       <div class="f-wrap"><label class="f" for="cNome">Produto novo — nome</label><input id="cNome" autocomplete="off"></div>
+      <div class="f-wrap"><label class="f" for="cCategoria">Categoria (opcional)</label><input id="cCategoria" maxlength="60" placeholder="Ex.: Higiene"></div>
       <div class="f-wrap"><label class="f" for="cPreco">Preço (opcional)</label><input id="cPreco" inputmode="decimal" autocomplete="off"></div>
     </div>
     <div class="f-wrap" id="precoWrap" hidden><label class="f" for="pPreco">Preço de venda <span class="muted" id="pPrecoRot">(este produto ainda não tem preço)</span></label>
       <input id="pPreco" inputmode="decimal" autocomplete="off" placeholder="ex.: 39,90"></div>
-    <div class="f-wrap fx"><label class="f" for="lote"><span class="step">3</span>Lote</label><input id="lote" autocomplete="off" autocapitalize="characters"></div>
-    <div class="f-wrap fx"><label class="f" for="val"><span class="step">4</span>Validade (DDMMAA, DD/MM/AAAA ou MM/AA)</label><input id="val" inputmode="numeric" autocomplete="off" placeholder="ex.: 150327"><button type="button" class="sm" id="valIlegivel" style="margin-top:6px;justify-self:start">Não consegui ler a validade</button></div>
+    <div class="par"><div class="f-wrap fx"><label class="f" for="lote"><span class="step">3</span>Lote</label><input id="lote" autocomplete="off" autocapitalize="characters"></div>
+    <div class="f-wrap fx"><label class="f" for="val"><span class="step">4</span>Validade</label><input id="val" inputmode="numeric" autocomplete="off" placeholder="ex.: 150327" aria-describedby="valDica"></div></div>
+    <div class="val-pe fx"><span class="xs muted" id="valDica">Dia/mês/ano ou mês/ano</span><button type="button" class="sm" id="valIlegivel" style="margin-top:6px;justify-self:start">Não consegui ler a validade</button></div>
     <div class="prev fx" id="prev" aria-live="polite"></div>
     <div class="f-wrap fx"><label class="f" for="qtd"><span class="step">5</span>Quantidade</label><input id="qtd" inputmode="numeric" autocomplete="off"></div>
     <div id="avisos"></div>
     <button id="salvar" class="primary big">Salvar</button>
+    <div id="perguntaDia"></div>
   </section>
 
   <section id="m-ronda" hidden>
@@ -305,7 +375,8 @@ const Coletor = (() => {
   </section>
 
   <a class="btn folha-link" href="#/folha" style="margin:18px 0 12px">${ico('camera')} Importar folha de papel</a>
-  <div class="off-prep"><button class="sm" id="offPrep">${ico('download')} Preparar para o modo avião</button><span class="xs muted" id="offInfo"></span></div>
+  <div class="off-prep"><button class="sm" id="offPrep" aria-describedby="offInfo">${ico('download')} Preparar para o modo avião</button><span class="xs muted" id="offInfo" role="status"></span></div>
+  <details class="coletor-ajuda"><summary><span aria-hidden="true">?</span> Como trabalhar sem internet</summary><p>Com internet, prepare o aparelho antes de sair e abra a ronda que vai usar. As leituras feitas sem rede ficam neste aparelho. Ao voltar a conexão, aguarde o envio e revise as recusas antes de sair da conta.</p></details>
 
   <div class="undo" id="undo" hidden><span id="undoTxt"></span><button id="undoBtn">Desfazer</button></div>
 </div>`;
@@ -331,19 +402,93 @@ const Coletor = (() => {
   }
 
   // ---------- endereço ----------
-  const partes = v => { const m = String(v || '').trim().toUpperCase().match(/^(\d{1,2})(?:-(A|B|F|C|PE|PD|P))?(?:-(\d{1,2}))?$/); return m ? { g: m[1], lado: m[2] || null, nivel: m[3] ? +m[3] : null } : null; };
-  let GONDS = Array.from({ length: 18 }, (_, i) => i + 1);
-  const gondolasConhecidas = () => [...new Set([...GONDS, ...AREAS.map(Number)])].sort((a, b) => a - b);
+  const normEndColetor = v => String(v || '').trim().toUpperCase().replace(/\s+/g, '').replace(/[\u2013\u2014_.\/]/g, '-');
+  function partes(v) {
+    const e = normEndColetor(v), p = e.match(/^(\d{1,2})-P(\d{1,2})$/);
+    if (p) return { g: +p[1], lado: 'P', nivel: +p[2] };
+    const m = e.match(/^(\d{1,2})(?:-(A|B|F|C|PE|PD)(?:-(\d{1,2}))?)?$/);
+    return m ? { g: +m[1], lado: m[2] || null, nivel: m[3] ? +m[3] : null } : null;
+  }
+  let GONDS = [], EndCfg = null, EndCfgDoCache = false, palletsVerificados = false, plantaVindo = false;      // plantaVindo: o aviso de planta guardada só aparece se o servidor não responder
+  const face = l => l === 'A' || l === 'B';
+  const quantidadeModulos = (g, lado) => EndCfg?.estrutura?.[g]?.porLado?.[lado] ?? EndCfg?.estrutura?.[g]?.modulos ?? 5;
+  const idsPallet = g => EndCfg?.palletsColetor?.[g];
+  function configurarEnderecos(x, cache = false) {
+    EndCfg = CFG = x;
+    EndCfgDoCache = cache;
+    palletsVerificados = false;
+    VALMIN = x.validade_minima || 0;
+    setAreas(x.areas, x);
+    GONDS = Object.keys(x.estrutura || {}).map(Number).filter(g => Number.isInteger(g) && g >= 1 && g <= 40);
+    if (!x.universal) GONDS.push(...Array.from({ length: 18 }, (_, i) => i + 1));
+    atualizaEnd();
+  }
+  const gondolasConhecidas = () => EndCfg ? [...new Set([...GONDS, ...AREAS.map(Number)])].sort((a, b) => a - b) : [];
+  const endLabel = g => AREAS.includes(g) ? `Área ${g}` : `Gôndola ${g}`;
+  const endTexto = q => `${endLabel(q.g)}${q.lado === 'P' ? ` · pallet ${q.nivel}` : q.lado ? ` · ${LADO_TXT[q.lado]}${q.nivel !== null ? ` · ${face(q.lado) ? 'módulo' : 'posição'} ${q.nivel}` : ''}` : ''}`;
+  // Na falta de planta, conserva a validação de formato. O servidor continua autoritativo.
+  // Um lote histórico existente pode ser contado sem aumentar saldo; a ronda e a baixa continuam por ID.
+  function validaEndColetor(v, { tipo = tipoEntrada, salvar = false, lote, qtd } = {}) {
+    const endereco = normEndColetor(v), p = parseEndereco(endereco), q = partes(endereco), ids = gondolasConhecidas();
+    const conhecida = q && ids.includes(q.g), area = conhecida && AREAS.includes(q.g);
+    const lados = conhecida && !area ? ladosDe(q.g) : [];
+    const lado = lados.includes(q?.lado) ? q.lado : null;
+    const limite = face(lado) ? quantidadeModulos(q.g, lado) : 0;
+    const pallets = area ? idsPallet(q.g) : undefined;
+    const fora = !!(EndCfg?.universal && q && (!conhecida || (area
+      ? q.lado && (q.lado !== 'P' || (palletsVerificados && pallets && !pallets.includes(q.nivel)))
+      : q.lado && (!lado || (face(lado) && q.nivel > limite)))));
+    const historico = fora && tipo === 'CONTAGEM' && q.g >= 1 && q.g <= 40 &&
+      (face(q.lado) ? q.nivel >= 1 && q.nivel <= 10 : q.lado === 'P' ? q.nivel >= 1 && q.nivel <= 40 : q.nivel === null || q.nivel >= 1 && q.nivel <= 10);
+    const ok = fora ? historico && (!salvar || !!lote && qtd <= lote.qtd) : p.valido;
+    const msg = !endereco ? 'Digite, leia a etiqueta ou escolha na planta.'
+      : historico ? salvar && !ok
+        ? 'Fora da planta: só é possível confirmar ou reduzir um lote existente. Confira o lote na ronda ou escolha outro endereço.'
+        : 'Endereço fora da planta. Só confirme ou reduza o saldo de um lote existente.'
+      : fora ? 'Endereço fora da planta disponível. Confira a etiqueta ou escolha um endereço da lista.'
+      : p.valido && q ? endTexto(q)
+      : conhecida && !area && !lado ? `Escolha o lado ou a ponta de ${endLabel(q.g).toLowerCase()}.`
+      : conhecida && face(lado) ? `Escolha um módulo de 1 a ${limite} no ${LADO_TXT[lado]}.`
+      : 'Confira o formato do endereço. Exemplo: 1-A-1.';
+    return { endereco, ok, fora, historico, msg, q, ids, area, lados, lado, limite, pallets };
+  }
+
+  const marcaIlegivel = on => { const b = $('#valIlegivel'); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Validade ilegível: entra como “a confirmar” (toque para desfazer)' : 'Não consegui ler a validade'; };
   function atualizaEnd() {
-    const v = $('#end').value, p = parseEndereco(v), q = partes(v);
-    $('#endDesc').innerHTML = !v.trim() ? 'Gôndola-lado-prateleira. Ex.: 1-B-3 (lado B, prateleira 3) · 1-F ou 1-C = ponta'
-      : p.valido ? `<span style="color:var(--good)">✓</span> ${esc(descEndereco(v))}` : q ? `Falta o lado (${ladosDe(q.g).join(', ')}) e a prateleira (1 a 5)` : '<span style="color:var(--bad)">Endereço fora do padrão</span>';
-    const linha = (rot, itens) => `<div class="chips" style="margin:0;width:100%;align-items:center"><span class="small muted" style="width:72px">${rot}</span>${itens}</div>`;
-    const linhaGond = linha('Gôndola', gondolasConhecidas().map(g => `<button class="chip sq" data-g="${g}" aria-pressed="${q ? +q.g === g : false}" aria-label="Gôndola ${g}">${g}</button>`).join(''));
-    $('#endChips').innerHTML = q && AREAS.includes(+q.g) ? linhaGond + '<div class="xs muted">Área livre: use só o número ou o pallet, ex.: 19-P1 (digite abaixo)</div>' : linhaGond +
-      linha('Lado', ladosDe(q?.g || 1).map(l => `<button class="chip sq" data-lado="${l}" aria-pressed="${q?.lado === l}" title="${LADO_TXT[l]}">${l}</button>`).join('')) +
-      linha('Módulo', [1, 2, 3, 4, 5].map(n => `<button class="chip sq" data-nivel="${n}" aria-label="Módulo ${n}" aria-pressed="${q?.nivel === n}">${n}</button>`).join(''));
-    lsSet('ultimoEnd', v);
+    const campo = $('#end'), chips = $('#endChips');
+    if (!campo || !chips) return;
+    const { msg, fora, historico, q, ids, area, lados, lado, limite, pallets } = validaEndColetor(campo.value);
+    const desc = $('#endDesc'), fonte = $('#endFonte');
+    if (desc.textContent !== msg) desc.textContent = msg;
+    if (fora && !historico) campo.setAttribute('aria-invalid', 'true'); else campo.removeAttribute('aria-invalid');
+    const data = EndCfg?.plantaEm && new Date(EndCfg.plantaEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    fonte.hidden = !!EndCfg && (!EndCfgDoCache || plantaVindo) && !(area && !palletsVerificados);
+    fonte.textContent = !EndCfg ? 'Sem planta disponível: confirme o endereço na etiqueta da loja.'
+      : EndCfgDoCache ? 'Planta guardada neste aparelho' + (data ? ' em ' + data : '') + '. Pode estar desatualizada.'
+      : 'A lista de pallets ainda não foi confirmada. Confira o código na etiqueta.';
+
+    const focado = chips.contains(document.activeElement) ? document.activeElement : null;
+    const linha = (rot, itens) => `<div class="end-opcoes" role="group" aria-label="${rot}"><span class="small muted" aria-hidden="true">${rot}</span>${itens}</div>`;
+    const botao = (k, v, r, nome, ativo) => `<button type="button" class="chip sq" data-${k}="${v}" aria-pressed="${ativo}" aria-label="${nome}">${r}</button>`;
+    let html = ids.length ? linha('Local', ids.map(g => botao('g', g, g, endLabel(g), q?.g === g)).join('')) : `<p class="xs muted">${EndCfg ? 'Nenhum local cadastrado na planta.' : 'A planta ainda não está disponível. Digite ou leia a etiqueta.'}</p>`;
+    if (area) {
+      html += Array.isArray(pallets) && pallets.length ? linha('Pallet', botao('pallet', 'nenhum', 'Sem pallet', `Área ${q.g} sem pallet`, !q.lado)
+        + pallets.map(n => botao('pallet', n, 'P' + n, 'Pallet ' + n, q.lado === 'P' && q.nivel === n)).join(''))
+        : '<p class="xs muted">Use só o número da área ou digite o código da etiqueta do pallet.</p>';
+    } else if (lados.length) {
+      html += linha('Lado', lados.map(l => botao('lado', l, l, LADO_TXT[l], l === lado)).join(''));
+      if (limite) html += linha('Módulo', Array.from({ length: limite }, (_, i) => i + 1)
+        .map(n => botao('nivel', n, n, 'Módulo ' + n, q.nivel === n)).join(''));
+    }
+    if (chips.innerHTML !== html) {
+      chips.innerHTML = html;
+      if (focado) {
+        const k = ['g', 'lado', 'nivel', 'pallet'].find(a => a in focado.dataset);
+        const novo = k && [...chips.querySelectorAll('button')].find(b => b.dataset[k] === focado.dataset[k]);
+        (novo || $('#endLista summary'))?.focus({ preventScroll: true });
+      }
+    }
+    lsSet('ultimoEnd', campo.value);
   }
 
   // ---------- entrada ----------
@@ -354,6 +499,7 @@ const Coletor = (() => {
     $$('.fx').forEach(e => { e.hidden = t === 'PRECO'; });                      // "Só preço": só EAN e preço
     $('#salvar').textContent = t === 'PRECO' ? 'Salvar preço' + (precosSalvos ? ' · ' + precosSalvos + (precosSalvos === 1 ? ' feito' : ' feitos') : '') : 'Salvar';
     if (produtoAtual && produtoAtual.produto && !produtoAtual.offline) mostraPrecoCampo(produtoAtual.produto);
+    if (t !== 'PRECO') atualizaEnd();
   }
 
   // Campo de preço: sempre visível ao contar e no modo "Só preço" (já preenchido com o atual); ao receber, só se o produto não tem preço.
@@ -377,10 +523,10 @@ const Coletor = (() => {
     if (!/^\d+([.,]\d{1,2})?$/.test(preco)) { toast('Preço inválido (ex.: 39,90)', 'bad'); beep(false); return ($('#pPreco').hidden ? $('#cPreco') : $('#pPreco')).focus(); }
     $('#salvar').disabled = true;
     try {
-      await api('/api/produtos', { method: 'POST', body: { ean, nome, preco } });
+      await api('/api/produtos', { method: 'POST', body: { ean, nome, preco, categoria: !produtoAtual.cadastrado ? $('#cCategoria').value.trim() || undefined : undefined } });
       beep(true); precosSalvos++;
       toast('R$ ' + preco + ' · ' + nome, 'ok', 2200);
-      ['ean', 'cNome', 'cPreco', 'pPreco'].forEach(id => { $('#' + id).value = ''; });
+      ['ean', 'cNome', 'cCategoria', 'cPreco', 'pPreco'].forEach(id => { $('#' + id).value = ''; });
       $('#prod').hidden = true; $('#cadRapido').hidden = true; $('#precoWrap').hidden = true; produtoAtual = null;
       setTipo('PRECO'); $('#ean').focus();
     } catch (e) { beep(false); toast(e.status ? e.message : 'Sem conexão: o preço não foi salvo', 'bad', 5000); }
@@ -407,7 +553,7 @@ const Coletor = (() => {
     catch (e) {
       if (n !== busca) return;
       if (e.status) { toast(e.message, 'bad'); return; }
-      resposta = { offline: true, cadastrado: !!cat || Catalogo.tamanho() === 0, lotes: [], produto: cat ? { nome: cat.nome, preco: cat.preco } : null };
+      resposta = { offline: true, cadastrado: !!cat || (Catalogo.tamanho() === 0 && !lsGet('catQuando', 0)), lotes: [], produto: cat ? { nome: cat.nome, preco: cat.preco } : null };
     }
     if (n !== busca) return;
     produtoAtual = resposta;
@@ -427,7 +573,7 @@ const Coletor = (() => {
       const p = produtoAtual.produto;
       box.hidden = false;
       box.innerHTML = `<b>${esc(p.nome)}</b><span class="muted small">${p.preco ? brl(p.preco) : 'sem preço'}${p.marca ? ' · ' + esc(p.marca) : ''}</span>` +
-        (produtoAtual.lotes.length ? `<div class="chips">${produtoAtual.lotes.map(l => `<button class="lotechip" data-lote="${esc(l.lote)}" data-val="${l.validade}" data-end="${esc(l.endereco)}">${esc(l.lote)} · ${brData(l.validade)} · ${l.qtd}un · ${esc(l.endereco || 'sem end.')}</button>`).join('')}</div>` : '<span class="muted small">Nenhum lote em estoque.</span>');
+        (produtoAtual.lotes.length ? `<div class="chips">${produtoAtual.lotes.map(l => `<button class="lotechip" data-lote="${esc(l.lote)}" data-val="${esc(l.validade)}" data-end="${esc(l.endereco)}">${esc(l.lote)} · ${esc(brData(l.validade))} · ${l.qtd}un · ${esc(l.endereco || 'sem end.')}</button>`).join('')}</div>` : '<span class="muted small">Nenhum lote em estoque.</span>');
       if (mostraPrecoCampo(p) && !adiantado && (tipoEntrada === 'PRECO' || !p.preco)) { $('#pPreco').focus(); return; }
     }
     if (!adiantado) $('#lote').focus();             // quem já foi para o lote pode estar digitando a validade
@@ -437,7 +583,7 @@ const Coletor = (() => {
     const v = $('#val').value.trim(), el = $('#prev');
     if (!v) { el.textContent = ''; return null; }
     const iso = parseData(v);
-    if (!iso) { el.innerHTML = '<span style="color:var(--bad)">data inválida</span>'; return null; }
+    if (!iso) { el.innerHTML = document.activeElement === $('#val') && v.replace(/\D/g, '').length < 6 ? '' : '<span style="color:var(--bad)">data inválida</span>'; return null; }   // no meio da digitação ainda não é erro
     const d = diasAte(iso);
     const cor = d <= 0 ? 'var(--bad)' : d <= 30 ? '#f97316' : d <= 90 ? 'var(--warn)' : 'var(--good)';
     el.innerHTML = `<b style="color:${cor}">${brData(iso)}</b> · ${d < 0 ? 'vencido há ' + (-d) + ' dias' : d === 0 ? 'vence hoje' : 'em ' + d + ' dias'}`
@@ -448,18 +594,20 @@ const Coletor = (() => {
   async function salvarEntrada() {
     if (tipoEntrada === 'PRECO') return salvarPreco();
     if ($('#salvar').disabled) return;               // Enter duplo do leitor não grava a mesma entrada duas vezes
-    const ean = $('#ean').value.replace(/\D/g, ''), endereco = $('#end').value.trim().toUpperCase();
-    const validade = previaValidade(), qtd = $('#qtd').value.trim(), ilegivel = $('#valIlegivel').getAttribute('aria-pressed') === 'true' && tipoEntrada === 'RECEBIMENTO' && !$('#val').value.trim();
-    if (!parseEndereco(endereco).valido) { toast('Endereço fora do padrão (ex.: 1-B-3)', 'bad'); beep(false); return $('#end').focus(); }
+    const ean = $('#ean').value.replace(/\D/g, ''), end = validaEndColetor($('#end').value);
+    const endereco = end.endereco, validade = previaValidade(), qtd = $('#qtd').value.trim(), ilegivel = $('#valIlegivel').getAttribute('aria-pressed') === 'true' && tipoEntrada === 'RECEBIMENTO' && !$('#val').value.trim();
+    if (!end.ok) { toast(end.msg, 'bad'); beep(false); return $('#end').focus(); }
     if (!ean) { toast('Bipe o produto', 'bad'); beep(false); return $('#ean').focus(); }
     if (!validade && !ilegivel) { toast('Validade inválida. Se não der para ler, toque em “Não consegui ler a validade”.', 'bad', 4500); beep(false); return $('#val').focus(); }
     if (!/^\d{1,5}$/.test(qtd) || (tipoEntrada === 'RECEBIMENTO' && +qtd < 1)) { toast(qtd.length > 5 ? 'Quantidade grande demais. Você bipou o código neste campo?' : 'Quantidade inválida', 'bad', 4500); beep(false); return $('#qtd').focus(); }
-    const body = comLayout({ tipo: tipoEntrada, ean, lote: $('#lote').value, validade, endereco, qtd: +qtd }, produtoAtual?.layout ?? lsGet('layoutCfg', ''));
+    const body = comLayout({ tipo: tipoEntrada, ean, lote: $('#lote').value, validade, endereco, qtd: +qtd }, produtoAtual?.layout ?? EndCfg?.layout ?? '');
+    const revisado = validaEndColetor(endereco, { salvar: true, lote: loteDaEntrada(body, produtoAtual), qtd: body.qtd });
+    if (!revisado.ok) { toast(revisado.msg, 'bad'); beep(false); return $('#end').focus(); }
     Object.assign(body, saldoDaEntrada(body, produtoAtual));
     if (ilegivel) body.validade_confirmar = true;           // entra com a validade mais curta conhecida e fica "a confirmar"
     if (produtoAtual && !produtoAtual.cadastrado) {
       if (!$('#cNome').value.trim()) { toast('Informe o nome do produto novo', 'bad'); beep(false); return $('#cNome').focus(); }
-      body.nome = $('#cNome').value.trim(); body.preco = $('#cPreco').value.trim();
+      body.nome = $('#cNome').value.trim(); body.categoria = $('#cCategoria').value.trim() || undefined; body.preco = $('#cPreco').value.trim();
     }
     const pp = $('#pPreco').value.trim();
     if (!$('#precoWrap').hidden && pp) {
@@ -468,6 +616,10 @@ const Coletor = (() => {
       body.preco = pv;
     }
     $('#salvar').disabled = true;
+    if (tipoEntrada === 'RECEBIMENTO' && validade && typeof ValidadeEsperada !== 'undefined'
+        && !await ValidadeEsperada.pergunta({ ean, nome: produtoAtual?.produto?.nome || body.nome, validade })) {
+      $('#salvar').disabled = false; return $('#val').focus();
+    }
     try {
       const nomeProd = produtoAtual?.produto?.nome || body.nome || ean, recebe = tipoEntrada === 'RECEBIMENTO';
       busca++;
@@ -480,8 +632,8 @@ const Coletor = (() => {
       if (r.avisos?.length) beep(false);
       const feito = `${recebe ? '+' : '='}${qtd} ${nomeProd}`;
       toast(r.fila ? feito + ' · salvo no aparelho, aguardando o servidor' : feito, r.fila ? '' : 'ok', 2500);
-      ['ean', 'lote', 'val', 'qtd', 'cNome', 'cPreco', 'pPreco'].forEach(id => { $('#' + id).value = ''; });
-      $('#valIlegivel').setAttribute('aria-pressed', 'false');
+      ['ean', 'lote', 'val', 'qtd', 'cNome', 'cCategoria', 'cPreco', 'pPreco'].forEach(id => { $('#' + id).value = ''; });
+      marcaIlegivel(false);                     // o texto volta junto: a próxima leitura não parece já marcada
       $('#prev').textContent = ''; $('#prod').hidden = true; $('#cadRapido').hidden = true; $('#precoWrap').hidden = true; produtoAtual = null;
       $('#ean').focus();
       if (![...$('#listaEnd').options].some(o => o.value === endereco)) carregaEnderecos();     // só busca de novo se o endereço é novo
@@ -515,14 +667,14 @@ const Coletor = (() => {
   }
 
   async function gerarTurno() {
-    const n = +lsGet('rondaN', 10);
+    const n = tempoN ?? +lsGet('rondaN', 10);
     const b = $('#rGerar'); if (b) b.disabled = true;
     try {
       const minhas = MINHAS.length && lsGet('rondaMinhas', true);
-      const r = await api('/api/ronda?n=' + n + (minhas ? '&setores=' + MINHAS.join(',') : ''));
+      const r = await Diario.iniciar({ n, setores: minhas ? MINHAS : [] });
       if (!r.enderecos.length) { toast('Nada para conferir hoje — todos os endereços já foram vistos', 'ok', 4000); return; }
       turno = { dia: hojeLocal(), n: r.enderecos.length, criado: agoraLoja(), fim: null, cobertura: r.cobertura, semEnd: (r.sem_endereco && r.sem_endereco.lotes) || 0, setores: r.setores || {}, nomes: r.nomes_gondolas || {}, minhas: !!minhas,
-        itens: r.enderecos.map(e => ({ e: e.endereco, g: e.gondola, lotes: e.lotes, venc: e.vencidos, urg: e.urgentes, etq: e.etiquetar, dias: e.dias_sem, ok: e.valido, feito: false, pulou: false })),
+        itens: r.enderecos.map(e => ({ e: e.endereco, g: e.gondola, lotes: e.lotes, venc: e.vencidos, urg: e.urgentes, etq: e.etiquetar, dias: e.dias_sem, ok: e.valido, sorteado: e.sorteado, feito: false, pulou: false })),
         tally: novoTally() };
       salvaTurno(); emTurno = -1; desenhaDia();
     } catch (e) { toast(e.status ? e.message : 'Sem conexão para montar a ronda', 'bad', 4000); }
@@ -576,11 +728,17 @@ const Coletor = (() => {
         <p class="muted">O app escolhe os endereços onde há mais a perder ou mais tempo sem conferir, já na ordem de caminhada.</p>
         <div class="f" style="margin-top:14px">Quantos endereços hoje?</div>
         <div class="chips" id="rTam" style="margin-top:6px">${[5, 10, 20].map(x => `<button class="chip" data-n="${x}" aria-pressed="${x === n}">${x}</button>`).join('')}</div>
+        <div id="rTempo"></div>
         <div id="rFiltro"></div>
         <button id="rGerar" class="big primary" style="margin-top:16px">Gerar ronda de hoje</button>
         <div id="rPainel" style="margin-top:18px"></div>
         <button id="rManual" class="sm" style="margin-top:14px">Conferir um endereço específico</button></div>`;
       painelSemana(); carregaMinhas();
+      tempoN = null;
+      tempoTela = typeof RondaTempo === 'undefined' ? null : RondaTempo.montar($('#rTempo'), {
+        setores: () => (lsGet('rondaMinhas', true) ? MINHAS : []),
+        aoEscolher: escolhido => { tempoN = escolhido; const marcado = escolhido ?? +lsGet('rondaN', 10); $$('#rTam .chip').forEach(c => c.setAttribute('aria-pressed', +c.dataset.n === marcado)); },
+      });
       return;
     }
     if (turno.fim) { box.innerHTML = resumoTurno(); return; }
@@ -588,11 +746,11 @@ const Coletor = (() => {
     const prox = turno.itens.findIndex(i => !i.feito && !i.pulou);
     let g = null;
     const cartoes = turno.itens.map((t, k) => {
-      const cab = t.g !== g ? `<div class="rd-g">${t.g >= 99 ? 'Sem gôndola' : ((turno.nomes || {})[t.g] || 'Gôndola ' + t.g)}</div>` : '';
+      const cab = t.g !== g ? `<div class="rd-g">${t.g >= 99 ? 'Sem gôndola' : esc((turno.nomes || {})[t.g] || 'Gôndola ' + t.g)}</div>` : '';
       g = t.g;
       return cab + `<button class="alvo ${t.feito ? 'feito' : ''} ${k === prox ? 'prox' : ''}" data-i="${k}" id="al-${k}">
         <span class="aend">${esc(t.e)}</span><span class="adesc">${esc(descEndereco(t.e)) || ''}${setorTxt(t)}${t.pulou && !t.feito ? ' · pulado' : ''}</span>
-        <span class="achips">${t.feito ? '<span class="rc ok">conferido</span>' : chipsEnd(t)}</span>
+        <span class="achips">${VagaCega.marca(t)}${t.feito ? '<span class="rc ok">conferido</span>' : chipsEnd(t)}</span>
         <span class="ach">${t.feito ? ico('check') : ico('chevron')}</span></button>`;
     }).join('');
     box.innerHTML = `<div class="rd-head"><b>${feitos} de ${turno.n} endereços</b><span class="muted small">cobre ${turno.cobertura.toLocaleString('pt-BR')}% da exposição estimada${turno.minhas ? ' das suas gôndolas' : ''}</span></div>
@@ -675,8 +833,8 @@ const Coletor = (() => {
           : i.etiquetado ? `<div class="etq ok">${ico('check')}<span>Etiquetado ${i.desconto}%</span></div>` : '';
         return `
       <div class="citem ${feito ? 'feito' : ''} ${k === null ? 'fixo' : ''}" id="ri-${i.id}" ${k === null ? '' : `style="animation-delay:${Math.min(k, 8) * 40}ms"`}>
-        <div><div class="pname">${esc(i.nome || i.ean)}</div><div class="muted small">lote ${esc(i.lote)} · ${esc(i.ean)}${i.desconto ? ` · oferta ${i.desconto}%` : ''}${i.misto ? ` · <b style="color:var(--warn)">misturado com lote mais antigo: vale ${brData(i.validade_efetiva)}</b>` : ''}${i.a_confirmar ? ' · <b style="color:var(--warn)">validade a confirmar</b>' : ''}</div>${i.preco == null ? `<button class="sm subtle" data-r="preco" data-id="${i.id}" style="margin:4px 0 0 -10px">＋ Informar preço</button>` : `<div class="xs muted">${brl(i.preco)}</div>`}</div>
-        <div style="text-align:right">${pill(i.status, i.cor)}<div class="small" style="margin-top:3px">${brData(i.misto ? i.validade_efetiva : i.validade)}</div></div>
+        <div><div class="pname">${esc(i.nome || i.ean)}</div><div class="muted small">lote ${esc(i.lote)} · ${esc(i.ean)}${i.desconto ? ` · oferta ${i.desconto}%` : ''}${i.misto ? ` · <b style="color:var(--warn)">misturado com lote mais antigo: vale ${esc(brData(i.validade_efetiva))}</b>` : ''}${i.a_confirmar ? ' · <b style="color:var(--warn)">validade a confirmar</b>' : ''}</div>${i.preco == null ? `<button class="sm subtle" data-r="preco" data-id="${i.id}" style="margin:4px 0 0 -10px">＋ Informar preço</button>` : `<div class="xs muted">${brl(i.preco)}</div>`}</div>
+        <div style="text-align:right">${pill(i.status, i.cor)}<div class="small" style="margin-top:3px">${esc(brData(i.misto ? i.validade_efetiva : i.validade))}</div></div>
         ${faixa}
         <div class="acts">
           ${venc ? `<button data-r="ret" data-id="${i.id}" class="primary">Retirei (RMA)</button>` : ''}
@@ -767,10 +925,19 @@ const Coletor = (() => {
       const alvo = outros[Math.max(0, outros.map(rot).indexOf(d.d))];
       if (!(await filaEnviada())) return;
       try {
-        await api('/api/lotes/misturar', { method: 'POST', body: { origem_id: it.id, destino_id: alvo.id, qtd: +d.q } });
+        await api('/api/lotes/misturar', { method: 'POST', body: { client_id: idMistura(it, alvo, +d.q), origem_id: it.id, destino_id: alvo.id, qtd: +d.q } });
+        lsSet('mistura', null);
         toast('Registrado. O lote ' + alvo.lote + ' agora vale pela validade mais curta.', 'ok', 3500);
         return carregaRonda(rondaEnd, true);       // os dois lotes mudaram no servidor: a próxima contagem parte do saldo novo
-      } catch (e) { toast(e.message, 'bad', 5000); return desenhaRonda(); }
+      } catch (e) {
+        if (!e.dados?.vencido) { toast(e.message, 'bad', 5000); return desenhaRonda(); }
+        // vencido não completa outra caixa: recarrega (a lista pode ser de antes de vencer) e leva até a retirada
+        toast(e.message, 'bad', 8000);
+        await carregaRonda(rondaEnd, true);
+        const retira = document.querySelector('#ri-' + it.id + ' [data-r="ret"]');
+        retira?.scrollIntoView({ block: 'center' });
+        return retira?.focus();
+      }
     }
     if (a === 'cval') {
       const d = await dialogo({ titulo: 'Confirmar validade', sub: `${it.nome} · lote ${it.lote}`, campos: [{ id: 'v', label: 'Validade (DDMMAA, DD/MM/AAAA ou MM/AA)', valor: '', inputmode: 'numeric' }] });
@@ -827,13 +994,15 @@ const Coletor = (() => {
       return atualizaCartao(it);
     }
     if (a === 'mov') {
+      const validaDestino = v => validaEndColetor(v, { tipo: 'TRANSFERENCIA' });
       const d = await dialogo({ titulo: 'Mover de endereço', sub: `${it.nome} · lote ${it.lote} (aqui: ${it.qtd})`, campos: [
         { id: 'q', label: 'Quantidade a mover', valor: it.qtd, inputmode: 'numeric' },
-        { id: 'dest', label: 'Endereço de destino (ex.: 7-B-2)', valor: '' }] });
+        { id: 'dest', label: 'Endereço de destino', valor: '', dica: v => v.trim() ? validaDestino(v).msg : 'Digite o endereço da etiqueta para onde vai o produto.' }] });
       if (!d) return;
-      const q = d.q.trim(), dest = d.dest.trim().toUpperCase();
+      const q = d.q.trim(), destino = validaDestino(d.dest), dest = destino.endereco;
       if (!/^\d+$/.test(q) || +q < 1 || +q > it.qtd) { toast('Quantidade inválida', 'bad'); return; }
-      if (!parseEndereco(dest).valido) { toast('Destino fora do padrão (ex.: 7-B-2)', 'bad'); return; }
+      if (!destino.ok) { toast('Destino: ' + destino.msg, 'bad', 5000); return; }
+      if (dest === normEndColetor(it.endereco)) { toast('Escolha um destino diferente do endereço atual.', 'bad'); return; }
       const end = rondaEnd;
       await lancar(comLayout({ tipo: 'TRANSFERENCIA', lote_id: it.id, qtd: +q, endereco_destino: dest }, layout), {
         rotulo: `mudança de ${q} × ${it.nome} para ${dest}`, lotes: [it, { ...it, endereco: dest }], recusado: () => voltaAtras(end, it.id, 'mov'),
@@ -847,17 +1016,53 @@ const Coletor = (() => {
 
   // ---------- ligação dos eventos ----------
   function ligar() {
-    CFG = null;
-    api('/api/config').then(x => { lsSet('layoutCfg', x.layout || ''); CFG = x; VALMIN = x.validade_minima || 0; setAreas(x.areas); atualizaEnd(); }).catch(() => {});
-    api('/api/gondolas').then(x => { GONDS = [...new Set([...GONDS, ...Object.keys(x || {}).map(Number)])]; atualizaEnd(); }).catch(() => {});
+    const cacheEnd = 'estrutura:' + JSON.stringify([S.loja, S.op]);
+    const campoEnd = $('#end'), sessaoAtual = () => campoEnd === $('#end') && cacheEnd === 'estrutura:' + JSON.stringify([S.loja, S.op]);
+    const anterior = lsGet(cacheEnd, null);
+    EndCfg = null; EndCfgDoCache = false; palletsVerificados = false;
+    plantaVindo = true;
+    if (anterior) configurarEnderecos(anterior, true);
+    api('/api/config').then(async x => {
+      let cfg;
+      if (!x.estrutura) x.estrutura = cfg = await api('/api/gondolas').catch(() => ({}));
+      if (!sessaoAtual()) return;
+      // O token de layout não data os pallets. Não reaproveite lista antiga como lista verificada.
+      x.plantaEm = Date.now();
+      lsSet(cacheEnd, x);
+      configurarEnderecos(x);
+      if (!x.areas?.length) return;
+      cfg = cfg || await api('/api/gondolas').catch(() => null);
+      if (!cfg || !sessaoAtual() || EndCfg !== x) return;
+      x.palletsColetor = Object.fromEntries(x.areas.flatMap(g => Array.isArray(cfg[g]?.pallets)
+        ? [[g, [...new Set(cfg[g].pallets.map(p => +p.id).filter(n => Number.isInteger(n) && n >= 1 && n <= 40))].sort((a, b) => a - b)]]
+        : []));
+      palletsVerificados = true;
+      lsSet(cacheEnd, x);
+      atualizaEnd();
+    }).catch(() => { if (sessaoAtual()) { plantaVindo = false; atualizaEnd(); } });
     $$('.cmodes button').forEach(b => b.addEventListener('click', () => setModo(b.dataset.modo)));
-    const offInfo = () => { const p = Offline.pronto(); $('#offInfo').textContent = p ? `Pronto em ${new Date(p.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${int(p.catalogo)} produtos${p.ronda ? ' · ' + p.ronda + ' endereços da ronda' : ''}` : 'Baixa os produtos e a ronda de hoje para usar sem internet'; };
-    $('#offPrep').addEventListener('click', async () => { $('#offPrep').disabled = true; await Offline.preparar(); $('#offPrep').disabled = false; offInfo(); });
+    const botaoOff = $('#offPrep'), estadoOff = $('#offInfo');
+    let preparando = false;
+    const offInfo = (falhou = false) => {
+      const p = Offline.pronto();
+      estadoOff.textContent = (falhou ? 'Não foi possível preparar agora. ' : '') + (p
+        ? `Dados guardados em ${new Date(p.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${int(p.catalogo)} produtos${p.ronda ? ' · ' + p.ronda + ' endereços da ronda' : ''}`
+        : 'Com internet, guarde os produtos e os endereços da sua ronda.');
+    };
+    botaoOff.addEventListener('click', async () => {
+      if (preparando) return;
+      preparando = true; botaoOff.setAttribute('aria-disabled', 'true');
+      estadoOff.textContent = 'Preparando o aparelho. Aguarde.';
+      let ok = false;
+      try { ok = await Offline.preparar(); } catch { /* a falha aparece no estado abaixo */ }
+      finally { preparando = false; botaoOff.removeAttribute('aria-disabled'); offInfo(!ok); }
+    });
     offInfo();
     $('#tReceber').addEventListener('click', () => setTipo('RECEBIMENTO'));
     $('#tContar').addEventListener('click', () => setTipo('CONTAGEM'));
     $('#tPreco').addEventListener('click', () => setTipo('PRECO'));
     Auditoria.liga($('#m-auditoria'));
+    if (typeof PerguntaDoDia !== 'undefined') PerguntaDoDia.montar($('#perguntaDia'));
 
     // câmera
     $$('button.cam').forEach(b => b.addEventListener('click', async () => {
@@ -883,10 +1088,18 @@ const Coletor = (() => {
       }
       catch (e) { toast(e.message, 'bad', 5000); }
     });
-    $('#rejeitados').addEventListener('click', e => {
-      const b = e.target.closest('button[data-revisar], button[data-refaz], button[data-descarta]'); if (!b) return;
-      const r = Fila.rejeitados().find(x => x.body.client_id === (b.dataset.revisar || b.dataset.refaz || b.dataset.descarta));   // pelo código: outra aba pode ter mudado a lista
+    $('#rejeitados').addEventListener('click', async e => {
+      const b = e.target.closest('button[data-cadastra], button[data-revisar], button[data-refaz], button[data-descarta]'); if (!b) return;
+      const r = Fila.rejeitados().find(x => x.body.client_id === (b.dataset.cadastra || b.dataset.revisar || b.dataset.refaz || b.dataset.descarta));   // pelo código: outra aba pode ter mudado a lista
       if (!r) return;
+      if (Fila.bloqueado(r.body)) return;      // antes de abrir ou perguntar qualquer coisa
+      if (b.dataset.cadastra) {
+        const c = await CadProduto.abre({ ean: r.body.ean });
+        if (!c) return;
+        try { await Fila.cadastra(r.body, c); if (!Fila.rejeitados().some(x => x.body.client_id === r.body.client_id)) toast(Fila.ler().length ? 'Cadastro guardado. Sobe quando a rede voltar.' : 'Produto cadastrado e leitura enviada.', 'ok', 4000); }
+        catch (er) { toast(er.message, 'bad', 6000); }
+        return;
+      }
       if (b.dataset.revisar) {
         // Consultar dados atuais sem copiar saldo antigo nem reenviar o lançamento.
         setModo('busca', false);
@@ -897,7 +1110,7 @@ const Coletor = (() => {
         toast('Confira o endereço, faça uma nova leitura e só então descarte a recusa antiga.', '', 8000);
         return;
       }
-      if (b.dataset.descarta && Fila.revisar(r) && !confirm('Já conferiu o saldo atual? Descartar remove apenas o aviso desta leitura recusada.')) return;
+      if (b.dataset.descarta && !confirm(Fila.revisar(r) ? 'Já conferiu o saldo atual? Descartar remove apenas o aviso desta leitura recusada.' : `Descartar a leitura de ${r.rotulo || r.body.ean || 'lote ' + r.body.lote_id}? Ela não vai entrar no estoque e não dá para recuperar.`)) return;
       (b.dataset.refaz ? Fila.refaz : Fila.descarta)(r.body);
     });
 
@@ -905,32 +1118,44 @@ const Coletor = (() => {
     $('#endChips').addEventListener('click', e => {
       const b = e.target.closest('button.chip');
       if (!b) return;
-      const q = partes($('#end').value);
-      if (b.dataset.g) {                                                    // trocou de gôndola: mantém lado e módulo se ainda existirem nela
-        const g = b.dataset.g;
-        if (AREAS.includes(+g)) $('#end').value = g;
-        else { const lado = q && ladosDe(g).includes(q.lado) ? q.lado : null; $('#end').value = lado ? `${g}-${lado}${q.nivel ? '-' + q.nivel : ''}` : g; }
-        atualizaEnd(); return;
+      const campo = $('#end'), q = partes(campo.value);
+      if (b.dataset.g) {
+        const g = Number(b.dataset.g);
+        const area = AREAS.includes(g);
+        const lado = q && !area && ladosDe(g).includes(q.lado) ? q.lado : null;
+        const nivel = face(lado) && q.nivel >= 1 && q.nivel <= quantidadeModulos(g, lado) ? q.nivel : null;
+        const preservaArea = area && (q?.lado === 'P' && (!idsPallet(g) || idsPallet(g).includes(q.nivel)) || q && !q.lado);
+        if (q?.g === g && parseEndereco(campo.value).valido && (preservaArea || (lado && (!face(lado) || nivel)))) return;
+        campo.value = lado ? `${g}-${lado}${nivel ? '-' + nivel : ''}` : String(g);
+      } else if (q && b.dataset.pallet) {
+        campo.value = b.dataset.pallet === 'nenhum' ? String(q.g) : `${q.g}-P${b.dataset.pallet}`;
+      } else if (q) {
+        const lado = b.dataset.lado || q.lado;
+        const nivel = b.dataset.nivel || (face(lado) && face(q.lado) && q.nivel >= 1 && q.nivel <= quantidadeModulos(q.g, lado) ? q.nivel : null);
+        campo.value = `${q.g}-${lado}${nivel ? '-' + nivel : ''}`;
       }
-      if (!q) { toast('Toque primeiro na gôndola', 'bad'); return; }
-      const lado = b.dataset.lado || q.lado || 'A';
-      const nivel = b.dataset.nivel ? +b.dataset.nivel : q.nivel;
-      $('#end').value = `${q.g}-${lado}${nivel ? '-' + nivel : ''}`;
       atualizaEnd();
     });
     $('#end').addEventListener('input', atualizaEnd);
-    $('#end').addEventListener('change', e => { e.target.value = e.target.value.trim().toUpperCase(); atualizaEnd(); });
-    aoEnter('end', () => { $('#end').value = $('#end').value.trim().toUpperCase(); atualizaEnd(); $('#ean').focus(); });
+    $('#end').addEventListener('change', e => { e.target.value = normEndColetor(e.target.value); atualizaEnd(); });
+    aoEnter('end', () => {
+      const end = validaEndColetor($('#end').value);
+      $('#end').value = end.endereco;
+      atualizaEnd();
+      if (end.ok) $('#ean').focus();
+      else { $('#endLista').open = true; $('#endLista summary').focus(); }
+    });
     aoEnter('ean', buscaProdutoEntrada);
-    aoEnter('cNome', () => $('#cPreco').focus());
+    aoEnter('cNome', () => $('#cCategoria').focus());
+    aoEnter('cCategoria', () => $('#cPreco').focus());
     aoEnter('cPreco', () => (tipoEntrada === 'PRECO' ? salvarPreco() : $('#lote').focus()));
     aoEnter('pPreco', () => (tipoEntrada === 'PRECO' ? salvarPreco() : $('#lote').focus()));
     aoEnter('lote', () => $('#val').focus());
     aoEnter('val', () => $('#qtd').focus());
     aoEnter('qtd', salvarEntrada);
     $('#salvar').addEventListener('click', salvarEntrada);
-    $('#val').addEventListener('input', previaValidade);
-    $('#valIlegivel').addEventListener('click', () => { const b = $('#valIlegivel'), on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); b.textContent = on ? 'Validade ilegível: entra como “a confirmar” (toque para desfazer)' : 'Não consegui ler a validade'; if (on) { $('#val').value = ''; $('#prev').textContent = ''; } });
+    $('#val').addEventListener('input', previaValidade); $('#val').addEventListener('blur', previaValidade);
+    $('#valIlegivel').addEventListener('click', () => { const on = $('#valIlegivel').getAttribute('aria-pressed') !== 'true'; marcaIlegivel(on); if (on) { $('#val').value = ''; $('#prev').textContent = ''; } });
     $('#prod').addEventListener('click', e => {
       const c = e.target.closest('button[data-lote]');
       if (!c) return;
@@ -952,7 +1177,7 @@ const Coletor = (() => {
       const t = e.target.closest('button, a');
       if (!t) return;
       if (t.dataset.n) { lsSet('rondaN', +t.dataset.n); desenhaDia(); }
-      else if (t.dataset.minhas) { const liga = t.dataset.minhas === '1'; lsSet('rondaMinhas', liga); t.setAttribute('aria-pressed', liga); t.dataset.minhas = liga ? '0' : '1'; }
+      else if (t.dataset.minhas) { const liga = t.dataset.minhas === '1'; lsSet('rondaMinhas', liga); t.setAttribute('aria-pressed', liga); t.dataset.minhas = liga ? '0' : '1'; tempoN = null; tempoTela?.refazer(); }
       else if (t.id === 'rGerar') gerarTurno();
       else if (t.id === 'rManual') { emTurno = -1; mostraRonda('escolha'); }
       else if (t.id === 'rNova') { turno = null; salvaTurno(); desenhaDia(); }
@@ -1016,7 +1241,7 @@ const Coletor = (() => {
         window.__baixaLotes = r.lotes; baixaLayout = r.layout ?? '';
         $('#bLista').innerHTML = `<div class="prod"><b>${esc(r.produto.nome)}</b></div>` + (r.lotes.length ? r.lotes.map(l => `
           <div class="citem"><div><div class="pname">lote ${esc(l.lote)}</div><div class="muted small">${addr(l.endereco, l.endereco_ok)} · ${l.qtd} un.</div></div>
-          <div style="text-align:right">${pill(l.status, l.cor)}<div class="small" style="margin-top:3px">${brData(l.validade)}</div></div>
+          <div style="text-align:right">${pill(l.status, l.cor)}<div class="small" style="margin-top:3px">${esc(brData(l.validade))}</div></div>
           <div class="acts"><button class="primary" data-b="${l.id}">Dar baixa</button></div></div>`).join('') : '<p class="muted">Sem estoque deste produto.</p>');
         beep(true);
       } catch (e) { toast('Não consegui consultar: ' + e.message, 'bad'); }
@@ -1048,7 +1273,7 @@ const Coletor = (() => {
         beep(true);
         $('#sLista').innerHTML = lotes.length ? lotes.map(l => `
           <div class="citem"><div><div class="pname">${esc(l.nome || l.ean)}</div><div class="muted small">lote ${esc(l.lote)} · ${l.qtd} un.</div></div>
-          <div style="text-align:right">${pill(l.status, l.cor)}<div class="small" style="margin-top:3px">${brData(l.validade)}</div></div>
+          <div style="text-align:right">${pill(l.status, l.cor)}<div class="small" style="margin-top:3px">${esc(brData(l.validade))}</div></div>
           <div style="grid-column:1/-1"><div style="font:700 26px var(--font-display);letter-spacing:-.02em">${esc(l.endereco || 'sem endereço')}</div><div class="small muted">${esc(descEndereco(l.endereco))}</div></div></div>`).join('') : '<p class="muted">Nada encontrado em estoque.</p>';
       } catch (e) { toast('Não consegui consultar: ' + e.message, 'bad'); }
       $('#sEan').select();

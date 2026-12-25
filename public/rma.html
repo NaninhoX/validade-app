@@ -16,6 +16,9 @@
   .barra { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; padding: 12px; position: sticky; top: 0; background: #f0f0f0; }
   .barra button, .barra a { font: 500 14px Roboto, sans-serif; min-height: 40px; padding: 0 18px; border-radius: 8px; border: 1px solid #1b1b1b; background: #fff; color: #1b1b1b; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
   .barra .p { background: #1b1b1b; color: #fff; }
+  .barra button:disabled, .barra a[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+  .barra p { flex-basis: 100%; text-align: center; font-size: 12px; margin: 0; }
+  .barra :focus-visible { outline: 2px solid #1b1b1b; outline-offset: 3px; }
   .barra label { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
   .barra input { font: 400 14px Roboto, sans-serif; min-height: 40px; padding: 0 8px; border: 1px solid #8a8a8a; border-radius: 8px; }
   .folha { width: 210mm; min-height: 297mm; margin: 0 auto 20px; background: #fff; padding: 10mm; }
@@ -42,7 +45,8 @@
 <body>
 <div class="barra">
   <label>De <input type="date" id="de"></label><label>até <input type="date" id="ate"></label>
-  <button id="aplica">Atualizar</button><button class="p" id="imprime">Imprimir ou salvar em PDF</button><a id="csv" href="#" download>CSV</a><a href="/">Voltar ao app</a>
+  <button id="aplica">Atualizar</button><button class="p" id="imprime" disabled aria-describedby="relAjuda">Imprimir ou salvar em PDF</button><a id="csv" aria-disabled="true" aria-describedby="relAjuda" download>CSV</a><a href="/">Voltar ao app</a>
+  <p id="relAjuda" role="status">Carregando o relatório. Aguarde.</p>
 </div>
 <main class="folha" id="folha"><p class="vazio">Carregando…</p></main>
 <script src="common.js"></script>

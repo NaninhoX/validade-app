@@ -92,3 +92,6 @@ body.modo-tv .page { max-width: none; padding: 0; animation: none !important; tr
 .tv-g.vz .tp { opacity: .55; } .tv-g.vz .wf, .tv-g.vz .wl { opacity: .4; }
 .tv-g b { position: absolute; right: -.5em; top: -.5em; min-width: 1.5em; height: 1.5em; display: grid; place-items: center; border-radius: 999px; background: var(--bad); color: var(--bad-ink); font: 700 max(.8em, 11px) var(--font); transform: translateZ(calc(var(--z) + .4em)) rotateZ(33deg) rotateX(-56deg); box-shadow: 0 0 0 0 rgba(203, 27, 54, .6); animation: halo 2.4s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) { .tv-p3, .tv-g, .tv-kpi.bad, .tv-rola.anda, .tv-g b { animation: none; } }
+
+/* celular: o relógio e o nome da loja ficam abaixo da barra do sistema */
+@media (max-width: 900px) { .tv { padding-top: calc(1.1em + env(safe-area-inset-top)); padding-bottom: calc(1.1em + env(safe-area-inset-bottom)); } }

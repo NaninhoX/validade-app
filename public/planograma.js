@@ -122,7 +122,8 @@
     const c = $('#plPalco');
     if (!c) return;
     calculaEscala();
-    c.innerHTML = gondolasVistas().map(g => Object.keys(doc.gondolas[g]).map(l => htmlLinha(g, l, editando())).join('')).join('');
+    c.innerHTML = gondolasVistas().map(g => Object.keys(doc.gondolas[g]).map(l => htmlLinha(g, l, editando())).join('')).join('')
+      || '<div class="callout"><div>Nenhuma gôndola com módulos no plano. <a href="#/mapa">Confira a estrutura no mapa</a>.</div></div>';
   }
 
   function desenhaChips() {
@@ -148,7 +149,7 @@
     if (!x) {
       el.innerHTML = `<h2>Remanejar módulos</h2>
         <p class="small muted">Arraste a faixa com o endereço para mudar o módulo de posição. Solte sobre o número de outra gôndola para transferi-lo. Selecione um módulo para dividir, juntar ou trocar de lugar.</p>
-        <p class="small muted">Pelo teclado: Tab até o módulo ou produto e use as setas. No produto, + e − mudam as frentes.</p>
+        <details class="pl-ajuda"><summary>Ajuda de edição e medidas</summary><p class="small muted">Pelo teclado: Tab até o módulo ou produto e use as setas. No produto, + e − mudam as frentes. As medidas são em centímetros; largura é de uma extremidade até a outra e altura é o vão de cada prateleira. O rascunho não muda o estoque.</p></details>
         <label class="f" for="plPadrao">Largura de uma frente sem medida (estimada)</label>
         <div class="pl-cm"><input id="plPadrao" type="number" min="2" max="100" step="0.5" value="${D.larguras.padrao}"><span>cm</span></div>`;
     } else if (sel.tipo === 'mod') {
@@ -158,7 +159,10 @@
         <p class="small muted">${m.origem ? `Hoje é o ${esc(m.origem)}` : 'Módulo novo'}${m.absorveu.length ? `, junto com ${esc(m.absorveu.join(', '))}` : ''}</p>
         <label class="f" for="plNome">Nome</label><input id="plNome" maxlength="40" value="${esc(m.nome)}" placeholder="ex.: Fantasia">
         <label class="f" for="plLarg">Largura</label><div class="pl-cm"><input id="plLarg" type="number" min="20" max="300" value="${m.largura}"><span>cm</span></div>
-        <label class="f">Prateleiras</label>${passos('prat', m.prateleiras.length, 'prateleiras')}
+        <div class="pl-titulo">Prateleiras <details class="sf-ajuda"><summary aria-label="Ajuda sobre prateleiras">?</summary><p>Conte de cima para baixo. Os botões acrescentam ou retiram a última prateleira. Mova os produtos antes de retirar uma prateleira ocupada. O estoque permanece no mesmo endereço.</p></details></div>
+        ${passos('prat', m.prateleiras.length, 'prateleiras')}
+        <div class="pl-alturas">${m.prateleiras.map((p,k) => `<label>Altura ${k + 1}<input id="plAlt${k}" data-altura="${k}" type="number" min="10" max="250" step="1" value="${p.altura}"> cm</label>`).join('')}</div>
+        <p class="xs muted" aria-live="polite">Altura útil total · ${cm(m.prateleiras.reduce((s,p) => s + p.altura, 0))}</p>
         <label class="f">Mover</label><div class="pl-acoes">${bt('m-esq', 'Para a esquerda', i === 0 ? 'disabled' : '')}${bt('m-dir', 'Para a direita', i === lista.length - 1 ? 'disabled' : '')}</div>
         <label class="f" for="plDest">Levar para</label><select id="plDest"><option value="">Escolha o lado</option>${Object.entries(doc.gondolas).flatMap(([gg, ls]) => Object.keys(ls)
           .filter(l => !(gg === g && l === lado) && ls[l].length < 10).map(l => `<option value="${gg}|${l}">Gôndola ${gg}, ${nLados[l]}</option>`)).join('')}</select>
@@ -176,6 +180,10 @@
         <label class="f">Prateleira</label><div class="pl-acoes">${bt('i-cima', 'Subir', k === 0 ? 'disabled' : '')}${bt('i-baixo', 'Descer', k === m.prateleiras.length - 1 ? 'disabled' : '')}</div>
         <label class="f">Módulo</label><div class="pl-acoes">${bt('i-esq', 'Para a esquerda', i === 0 ? 'disabled' : '')}${bt('i-dir', 'Para a direita', i === x.lista.length - 1 ? 'disabled' : '')}</div>
         ${copias(it) > 1 ? `<div class="pl-acoes">${bt('tirar', 'Remover esta cópia')}</div>` : ''}`;
+    }
+    if (sel?.tipo === 'mod' && x) {
+      el.querySelector('[data-a="prat-"]').disabled = x.m.prateleiras.length === 1;
+      el.querySelector('[data-a="prat+"]').disabled = x.m.prateleiras.length === 10;
     }
     if (foco) (el.querySelector(`[data-a="${foco}"]`) || el.querySelector('#' + CSS.escape(foco)))?.focus();
   }
@@ -303,8 +311,11 @@
     if (!m) return false;
     if (d > 0) { if (m.prateleiras.length >= 10) return false; m.prateleiras.push({ altura: m.prateleiras.at(-1).altura, itens: [] }); return; }
     if (m.prateleiras.length <= 1) return false;
-    const fora = m.prateleiras.pop();
-    m.prateleiras.at(-1).itens.push(...fora.itens);
+    if (m.prateleiras.at(-1).itens.length) {
+      toast('Mova os produtos da última prateleira antes de retirá-la.', 'bad');
+      return false;
+    }
+    m.prateleiras.pop();
   }
 
   function acao(a) {
@@ -503,14 +514,18 @@
   }
 
   function htmlLeitor() {
-    const lados = Object.keys(doc.gondolas[ver.mg]);
+    const gs = Object.keys(doc.gondolas).filter(g => Object.values(doc.gondolas[g]).some(ms => ms.length));
+    if (!gs.length) return '<div class="pl-leitor"><h3>Ver um módulo</h3><p class="muted">Este plano não contém módulos de gôndola. Áreas livres e pallets são vistos no <a href="#/mapa">mapa da loja</a>.</p></div>';
+    if (!gs.includes(ver.mg)) ver.mg = gs[0];
+    const lados = Object.keys(doc.gondolas[ver.mg]).filter(l => doc.gondolas[ver.mg][l].length);
     if (!lados.includes(ver.ml)) ver.ml = lados[0];
     const lista = doc.gondolas[ver.mg][ver.ml];
     ver.mi = Math.max(0, Math.min(ver.mi, lista.length - 1));
     return `<div class="pl-leitor"><h3>Ver um módulo</h3>
-      <div class="pl-sel"><select id="plMg" aria-label="Gôndola">${Object.keys(doc.gondolas).map(g => `<option value="${g}" ${g === ver.mg ? 'selected' : ''}>Gôndola ${g}</option>`).join('')}</select>
+      <div class="pl-sel"><select id="plMg" aria-label="Gôndola">${gs.map(g => `<option value="${g}" ${g === ver.mg ? 'selected' : ''}>Gôndola ${g}${D.gondolas[g]?.nome ? ' — ' + esc(D.gondolas[g].nome) : ''}</option>`).join('')}</select>
         <select id="plMl" aria-label="Lado">${lados.map(l => `<option value="${l}" ${l === ver.ml ? 'selected' : ''}>${nLados[l]}</option>`).join('')}</select></div>
       <div class="pl-pager"><button type="button" data-pag="-1" ${ver.mi === 0 ? 'disabled' : ''}>Anterior</button><span>Módulo ${lista.length ? ver.mi + 1 : 0} de ${lista.length}</span><button type="button" data-pag="1" ${ver.mi >= lista.length - 1 ? 'disabled' : ''}>Próximo</button></div>
+      <details class="pl-ajuda"><summary>Como ler o módulo?</summary><p class="small muted">Escolha a gôndola e o lado; avançar ou voltar percorre só os módulos desse lado. As prateleiras são contadas de cima para baixo. O número de frentes mostra o espaço reservado ao produto, não a quantidade em estoque.</p></details>
       <div class="pl-mini" data-mini="${esc(lista[ver.mi]?.id || '')}"></div></div>`;
   }
 
@@ -598,7 +613,7 @@
   async function fluxo(a) {
     const p = plano(), url = p && `/api/planograma/${p.id}`;
     const post = (u, body = {}) => api(u, { method: 'POST', body });
-    if (a === 'imprimir') return window.print();
+    if (a === 'imprimir') return window.SFApp ? toast('Para imprimir, abra esta tela no computador da loja.', '', 6000) : window.print();   // no app, window.print não faz nada
     if (a === 'criar') await post('/api/planograma');
     if (a === 'publicar') {
       await salva();
@@ -675,6 +690,11 @@
       if (t.id === 'plMg') { ver.mg = t.value; ver.mi = 0; return monta(); }
       if (t.id === 'plMl') { ver.ml = t.value; ver.mi = 0; return monta(); }
       if (t.id === 'plG2') { ver.g2 = t.value; return redesenha(); }
+      if (t.dataset.altura !== undefined) {
+        const v = t.valueAsNumber;
+        if (!Number.isInteger(v) || v < 10 || v > 250) { toast('Use uma altura inteira de 10 a 250 cm.', 'bad'); return desenhaPainel(); }
+        return void mexer(() => { achaMod(sel.id).m.prateleiras[+t.dataset.altura].altura = v; });
+      }
       if (t.id === 'plNome') return void mexer(() => { achaMod(sel.id).m.nome = t.value.trim(); });
       if (t.id === 'plLarg') { const v = +t.value; if (!(v >= 20 && v <= 300)) { toast('Largura do módulo: de 20 a 300 cm.', 'bad'); return desenhaPainel(); } return void mexer(() => { achaMod(sel.id).m.largura = v; }); }
       if (t.id === 'plDest' && t.value) { const [g, l] = t.value.split('|'), mid = sel.id; if (!gondolasVistas().includes(g)) ver.g2 = g; const s2 = $('#plG2'); if (s2) s2.value = ver.g2; return void mexer(() => moveMod(mid, g, l, 99)); }

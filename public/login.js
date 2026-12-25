@@ -29,6 +29,9 @@
       const u = await api('/api/login', { method: 'POST', body: { nome, pin }, semRedirect: true });
       if (window.SFApp) SFApp.entrou(u.token);
       lsSet('ultimoNome', u.nome);
+      // O PIN foi aceito: guarda quem entrou já aqui. Se a rede cair antes de o painel abrir, o aparelho não volta para esta tela.
+      const eu = lsGet('eu', null);
+      if (eu) lsSet('eu', { ...eu, encerrada: undefined, login: true, usuario: { nome: u.nome, papel: u.papel }, operadores: [] });
       const volta = new URLSearchParams(location.search).get('volta');
       irPara(volta && volta.startsWith('/') && !volta.startsWith('//') ? volta : '/');
     } catch (er) {

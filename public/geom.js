@@ -11,12 +11,15 @@ const Geom = (() => {
   // ---------- medidas: caixa derivada dos centímetros ----------
   const DIM0 = { modulo_c: 140, modulo_l: 40, ponta_c: 100, ponta_p: 40 };
   const ladosDe = cfg => (cfg && cfg.lados === 'A' ? ['A'] : cfg && cfg.lados === 'B' ? ['B'] : ['B', 'A']);
+  const modulosDe = (cfg, lado) => cfg?.porLado?.[lado] ?? cfg?.modulos ?? 5;
+  const colunaModulo = (geo, n, frenteEsq) => frenteEsq ? n - 1 : geo.n - n;
 
   // comprimento L e profundidade T (cm) de uma gôndola (módulos + duas pontas) ou de uma área livre (sacaria)
   function geometria({ area, cfg, padrao }) {
     cfg = cfg || {};
     if (area) return { area: true, L: cfg.c || 600, T: cfg.l || 400 };
-    const D = { ...DIM0, ...(padrao || {}), ...(cfg.dim || {}) }, n = cfg.modulos || 5, lados = ladosDe(cfg);
+    const D = { ...DIM0, ...(padrao || {}), ...(cfg.dim || {}) }, lados = ladosDe(cfg);
+    const n = Math.max(...lados.map(l => modulosDe(cfg, l)));
     return { area: false, D, n, lados, L: 2 * D.ponta_p + n * D.modulo_c, T: Math.max(lados.length * D.modulo_l, D.ponta_c) };
   }
 
@@ -206,24 +209,81 @@ const Geom = (() => {
     return { ok: true, pos, colunas: g.nc, linhas: g.nl, gapH: r1(g.ex.gap), gapV: r1(g.ey.gap) };
   }
 
+  // Primeira posição livre, procurando nas bordas do perímetro e de móveis já
+  // posicionados. Mantém o tamanho real da peça e não cria nova sobreposição.
+  function posicaoLivre(tamanho, ocupados, lim, gap = 8) {
+    const { w, h } = tamanho;
+    if (w > lim.w + EPS || h > lim.h + EPS) return null;
+    const xs = [...new Set([lim.x + gap, lim.x, ...ocupados.flatMap(r => [r.x + r.w, r.x + r.w + gap])])].sort((a, b) => a - b);
+    const ys = [...new Set([lim.y + gap, lim.y, ...ocupados.flatMap(r => [r.y + r.h, r.y + r.h + gap])])].sort((a, b) => a - b);
+    for (const y of ys) for (const x of xs) {
+      const r = { x: r1(x), y: r1(y), w, h };
+      if (r.x < lim.x - EPS || r.y < lim.y - EPS || r.x + w > lim.x + lim.w + EPS || r.y + h > lim.y + lim.h + EPS) continue;
+      if (!ocupados.some(o => sobrepoe(r, o))) return { x: r.x, y: r.y };
+    }
+    return null;
+  }
+
+  // Texto proporcional ao espaço do desenho. O texto completo continua no título.
+  function cortaTexto(texto, espaco, fonte) {
+    const s = String(texto ?? ''), n = Math.max(0, Math.floor(espaco / (fonte * .72)));
+    return s.length <= n ? s : n > 1 ? s.slice(0, n - 1) + '…' : '';
+  }
+
+  // Mesmas convenções de endereçamento do servidor para atualizar a UI com
+  // a configuração retornada pelo PUT, sem depender de uma consulta adicional.
+  function enderecamento(cfg, universal) {
+    const areas = new Set(universal ? [] : [19]), pontas = new Set(universal ? [] : [9, 10]);
+    const estrutura = {};
+    for (const [id, c] of Object.entries(cfg || {})) {
+      if (c.tipo === 'area') areas.add(+id);
+      else if (c.tipo === 'gondola') areas.delete(+id);
+      if (c.pontas === 'PEPD') pontas.add(+id);
+      else if (c.pontas === 'FC' || c.tipo === 'area') pontas.delete(+id);
+      estrutura[id] = { lados: c.lados, modulos: c.modulos, porLado: c.porLado };
+    }
+    return { areas: [...areas], pontas: [...pontas], estrutura };
+  }
+
   // ---------- numeração e cópia ----------
-  // próximo número livre: de 20 a 40 primeiro (como ao desenhar), depois 1 a 19
-  function proximoLivre(ocupados, max = 40) {
-    for (let n = 20; n <= max; n++) if (!ocupados.has(n)) return n;
-    for (let n = 1; n < 20; n++) if (!ocupados.has(n)) return n;
+  // Loja nova: numeração contínua. Loja legada preserva a preferência por 20+.
+  function proximoLivre(ocupados, max = 40, universal = false) {
+    if (!universal) for (let n = 20; n <= max; n++) if (!ocupados.has(n)) return n;
+    for (let n = 1; n <= (universal ? max : Math.min(max, 19)); n++) if (!ocupados.has(n)) return n;
     return null;
   }
 
   // cópia da configuração de uma gôndola: lados, módulos, medidas, nomes dos módulos e pallets. Responsáveis (setores) ficam de fora de propósito.
   function copiaCfg(c) {
     const o = {};
-    for (const k of ['tipo', 'nome', 'frente', 'lados', 'modulos', 'c', 'l']) if (c && c[k] !== undefined) o[k] = c[k];
+    for (const k of ['tipo', 'nome', 'frente', 'lados', 'modulos', 'pontas', 'altura', 'c', 'l']) if (c && c[k] !== undefined) o[k] = c[k];
+    if (c && c.porLado) o.porLado = { ...c.porLado };
     if (c && c.dim) o.dim = { ...c.dim };
     if (c && c.nomes) o.nomes = { ...c.nomes };
     if (c && Array.isArray(c.pallets)) o.pallets = c.pallets.map(p => ({ ...p }));
     return o;
   }
 
-  return { DIM0, geometria, tamanhoCaixa, medianaEscala, sincronizaCaixas, migrarLayout, pxParaM, mParaPx, caixaDe, sobrepoe, limitaGrupo, alinhar, distribuir, agrupar, linhasDe, colunasDe, valida, planoAlinhar, planoEspacamento, areaLivre, planoGrade, proximoLivre, copiaCfg, limita, r1 };
+  // Rótulos sobre o desenho 3D, presos pelo meio da base (x, y). Quem tem mais peso fica completo; o que bateria nele encurta
+  // (só o número e o alerta) e sobe ou desce até achar lugar. Nenhum some: sem lugar, fica no ponto dele, atrás dos que pesam mais.
+  function arrumaRotulos(lista) {
+    const postos = [], saida = [];
+    const livre = r => !postos.some(p => sobrepoe(p, r));
+    const ret = (t, w, h, dy) => ({ x: t.x - w / 2, y: t.y - h - dy, w, h });
+    const ordem = lista.map((t, i) => i).sort((a, b) => lista[b].peso - lista[a].peso || lista[a].dist - lista[b].dist || a - b);
+    ordem.forEach((i, z) => {
+      const t = lista[i];
+      let r = ret(t, t.w, t.h, 0), curto = false, dy = 0;
+      if (!livre(r)) {
+        curto = true;
+        const passo = [0, 1, 2, 3, -1, -2].find(n => livre(ret(t, t.cw, t.ch, n * (t.ch + 2))));
+        dy = (passo || 0) * (t.ch + 2); r = ret(t, t.cw, t.ch, dy);
+      }
+      postos.push(r); saida[i] = { curto, dy, z: lista.length - z };
+    });
+    return saida;
+  }
+
+  return { arrumaRotulos, DIM0, modulosDe, colunaModulo, cortaTexto, posicaoLivre, enderecamento, geometria, tamanhoCaixa, medianaEscala, sincronizaCaixas, migrarLayout, pxParaM, mParaPx, caixaDe, sobrepoe, limitaGrupo, alinhar, distribuir, agrupar, linhasDe, colunasDe, valida, planoAlinhar, planoEspacamento, areaLivre, planoGrade, proximoLivre, copiaCfg, limita, r1 };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Geom;

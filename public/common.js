@@ -59,7 +59,37 @@ function acertaRelogio({ data, ida, volta }) {
   lsSet('relogio', Math.abs(dif) > 10000 ? Math.round(dif) : 0);
 }
 
+// Memória das telas (SF-052, celular): a aba abre na hora com a última resposta de cada consulta, e quem chamou confere com o servidor depois.
+// Vive só nesta página aberta: sair, trocar de pessoa ou de loja recarrega e apaga. Gravação nunca passa por aqui.
+const Memoria = (() => {
+  const guardadas = new Map();                    // consulta -> { texto, quando, vindo }
+  let tela = null;                                // { usou: Map(consulta -> texto mostrado), nova } enquanto uma tela monta os pedidos dela
+  function busca(path, opts = {}) {
+    const g = guardadas.get(path) || {}; guardadas.delete(path); guardadas.set(path, g);
+    if (guardadas.size > 40) guardadas.delete(guardadas.keys().next().value);
+    const ida = Date.now(), vindo = api(path, { ...opts, direto: true }).then(d => {
+      const texto = JSON.stringify(d ?? null);
+      if (g.vindo === vindo) { g.vindo = null; if (texto.length < 1500000) { g.texto = texto; g.quando = ida; } else guardadas.delete(path); }
+      return texto;
+    }, e => { if (g.vindo === vindo) g.vindo = null; throw e; });
+    g.vindo = vindo;
+    return vindo;
+  }
+  async function le(path, opts) {
+    const g = guardadas.get(path);
+    if (g?.texto && !tela.nova) { if (Date.now() - g.quando > 5000) tela.usou.set(path, g.texto); return JSON.parse(g.texto); }
+    return JSON.parse(await (g?.vindo && !tela.nova ? g.vindo : busca(path, opts)));
+  }
+  return {
+    busca, le, montando: () => !!tela, tem: path => !!(guardadas.get(path)?.texto || guardadas.get(path)?.vindo),
+    monta(t, f) { const antes = tela; tela = t; try { return f(); } finally { tela = antes; } },
+    velha() { guardadas.forEach(g => { g.quando = 0; g.vindo = null; }); },          // gravou algo: o que está guardado pode ter mudado
+  };
+})();
+
 async function api(path, opts = {}) {
+  const consulta = (opts.method || 'GET') === 'GET';
+  if (consulta && !opts.direto && Memoria.montando()) return Memoria.le(path, opts);
   const bin = opts.body instanceof ArrayBuffer;
   const headers = { 'X-Requested-With': 'validade' };
   const lojaAtual = typeof S !== 'undefined' ? (S.identificado && S.loja) : lsGet('eu', null)?.loja;
@@ -82,7 +112,7 @@ async function api(path, opts = {}) {
       hora = { data: r.headers?.get?.('Date'), ida, volta: Date.now() };
       break;
     } catch {
-      if (i >= tentativas || corte?.signal.aborted) { clearTimeout(relogio); throw semRede(); }
+      if (i >= tentativas || corte?.signal.aborted || !navigator.onLine) { clearTimeout(relogio); throw semRede(); }
       await new Promise(ok => setTimeout(ok, 600 * (i + 1)));
     }
   }
@@ -92,6 +122,8 @@ async function api(path, opts = {}) {
   if (!legivel && corte?.signal.aborted) throw semRede();
   // 200 que não é do StockFlow (página de bloqueio da rede, portal do Wi-Fi): nada foi gravado, então conta como falta de rede
   if (r.ok && !legivel && r.status !== 204) { Rede.marca(true); throw Object.assign(new Error('A rede respondeu no lugar do servidor da loja. Pode ser bloqueio ou o portal do Wi-Fi.'), { rede: true }); }
+  // PIN trocado, pessoa desativada ou sessão vencida: como no sair, a abertura sem rede não volta com essa pessoa (na tela do PIN, 401 é só PIN errado)
+  if (r.status === 401 && data?.login && !location.pathname.startsWith('/login')) { const eu = lsGet('eu', null); if (eu) lsSet('eu', { loja: eu.loja, encerrada: true }); }
   if (r.status === 401 && !opts.semRedirect && !location.pathname.startsWith('/login')) {
     irPara('/login?volta=' + encodeURIComponent(location.pathname + location.hash));
     return new Promise(() => {});
@@ -99,6 +131,7 @@ async function api(path, opts = {}) {
   if (legivel && !data?.rede) acertaRelogio(hora);       // rede: resposta do programa do computador, com a hora dele e não a do servidor
   if (!r.ok) { const e = new Error((data && data.erro) || `erro ${r.status}`); e.status = r.status; e.dados = data; if (data?.rede) { e.rede = true; Rede.marca(true); } throw e; }   // rede: o programa do computador avisa que não alcançou o servidor da loja
   Rede.marca(false);
+  if (!consulta) { Memoria.velha(); if (typeof Event === 'function') document.dispatchEvent?.(new Event('sf:gravou')); }
   return data;
 }
 
@@ -161,7 +194,7 @@ function uuid() { return (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date
 // número que "sobe" até o valor (respeita prefers-reduced-motion)
 function contar(el, alvo, fmt = int, ms = 800) {
   if (alvo === null || alvo === undefined) { el.textContent = '—'; return; }
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = fmt(alvo); return; }
+  if (matchMedia('(prefers-reduced-motion: reduce), (max-width: 900px)').matches) { el.textContent = fmt(alvo); return; }     // no celular o número já entra pronto
   const t0 = performance.now();
   const passo = t => {
     const p = Math.min(1, (t - t0) / ms), e = p >= 1 ? 1 : 1 - Math.pow(2, -10 * p);
@@ -201,26 +234,31 @@ function diasAte(iso) {
 // Endereço GÔNDOLA-LADO-PRATELEIRA (mesma regra do servidor)
 // gôndolas que são áreas livres com pallets (sacarias etc.); vem de /api/config e /api/mapa
 let AREAS = [19];
-const setAreas = l => { AREAS = (l || [19]).map(Number); };
+let PONTAS = [9, 10], ESTRUTURA = {};
+const setAreas = (l, cfg = {}) => {
+  AREAS = (l || [19]).map(Number);
+  PONTAS = cfg.pontas || [9, 10];
+  ESTRUTURA = cfg.estrutura || {};
+};
 
 function parseEndereco(e) {
   e = String(e || '').trim().toUpperCase().replace(/\s+/g, '').replace(/[–—_.\/]/g, '-');
   let m;
   if (!e) return { valido: false, texto: '' };
-  const ok = (g, l, n) => ({ valido: g >= 1 && g <= 40 && (n === null || (n >= 1 && n <= 10)) && (/^[AB]$/.test(l) || (g === 9 || g === 10 ? /^P[ED]$/ : /^[FC]$/).test(l)), gondola: g, lado: l, nivel: n });
+  const ok = (g, l, n) => ({ valido: g >= 1 && g <= 40 && (n === null || (n >= 1 && n <= 10)) && (/^[AB]$/.test(l) || (PONTAS.includes(g) ? /^P[ED]$/ : /^[FC]$/).test(l)), gondola: g, lado: l, nivel: n });
   if ((m = e.match(/^(\d{1,2})$/)) && AREAS.includes(+m[1])) return { valido: true, gondola: +m[1], lado: null, nivel: null };
   if ((m = e.match(/^(\d{1,2})-P(\d{1,2})$/)) && AREAS.includes(+m[1])) return { valido: +m[2] >= 1 && +m[2] <= 40, gondola: +m[1], lado: 'P', nivel: +m[2] };
   if ((m = e.match(/^(\d{1,2})-(F|C|PE|PD)$/))) return ok(+m[1], m[2], null);
-  if ((m = e.match(/^(\d{1,2})-(F|C|PE|PD)-(\d)$/))) return ok(+m[1], m[2], +m[3]);
-  if ((m = e.match(/^(\d{1,2})-([AB])-(\d)$/))) return ok(+m[1], m[2], +m[3]);
+  if ((m = e.match(/^(\d{1,2})-(F|C|PE|PD)-(10|[1-9])$/))) return ok(+m[1], m[2], +m[3]);
+  if ((m = e.match(/^(\d{1,2})-([AB])-(10|[1-9])$/))) return ok(+m[1], m[2], +m[3]);
   return { valido: false, texto: e };
 }
 const LADO_TXT = { A: 'lado A', B: 'lado B', F: 'ponta da frente', C: 'ponta das costas', PE: 'ponta esquerda', PD: 'ponta direita', P: 'pallet' };
-const ladosDe = g => (AREAS.includes(+g) ? ['P'] : +g === 9 || +g === 10 ? ['A', 'B', 'PE', 'PD'] : ['A', 'B', 'F', 'C']);
+const ladosDe = g => AREAS.includes(+g) ? ['P'] : [...(ESTRUTURA[g]?.lados || 'AB'), ...(PONTAS.includes(+g) ? ['PE','PD'] : ['F','C'])];
 function descEndereco(e) {
   const p = parseEndereco(e);
   if (!p.gondola) return '';
-  return `Gôndola ${p.gondola}${p.lado ? " · " + LADO_TXT[p.lado] : ""}${p.nivel ? (p.lado === 'P' ? ' ' : ' · prateleira ') + p.nivel : ''}`;
+  return `Gôndola ${p.gondola}${p.lado ? " · " + LADO_TXT[p.lado] : ""}${p.nivel ? (p.lado === 'P' ? ' ' : ' · módulo ') + p.nivel : ''}`;
 }
 
 // "quem colocou o lote aí e quando": texto curto para a lista e o mapa

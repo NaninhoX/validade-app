@@ -2,7 +2,7 @@
 // Mapa de calor da loja: planta (gôndolas) + detalhe por lado e prateleira. A planta é editável (arrastar/redimensionar) por administradores.
 const Mapa = (() => {
   const M = { vista: 'planta', data: null, metric: 'risco', sel: null, shelf: null, selCam: null, selPt: null, lado: 'B', selPal: null, selPerim: false, guias: [], desenhando: null, draftL: null, escHandler: null, cam: null, kfit: 1, detKey: '', camAlvo: null, suprime: false, painelMin: false, edit: false, editG: false, draftG: null, draftDim: null, draft: null, view: null, ctx: null, ro: null,
-    multi: [], hist: null, clip: null, espaco: false, gesto: false, multiToque: false, previa: null, org: { modo: null, escopo: 'sel', tol: 0.8, colunas: 0, entrada: false, lado: 'baixo', entradaM: 3, corredorM: 0.8, msg: '', ok: false } };
+    salvando: false, multi: [], hist: null, clip: null, espaco: false, gesto: false, multiToque: false, previa: null, org: { modo: null, escopo: 'sel', tol: 0.8, colunas: 0, entrada: false, lado: 'baixo', entradaM: 3, corredorM: 0.8, msg: '', ok: false } };
 
   // ---------- cores ----------
   const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -15,7 +15,10 @@ const Mapa = (() => {
   const RISCO = [[0, '#7ccf9a'], [.35, '#f3d25c'], [.7, '#f59e42'], [1, '#e5384f']];
   const OCUP = [[0, '#d6e6ff'], [1, '#0a58d6']];
   const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
-  const tinta = c => ((0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) > 150 ? '#14161a' : '#ffffff');
+  // letra clara ou escura, a que tiver mais contraste com a cor (a cor em si não muda: é a da legenda)
+  const luz = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const LUZ_ESCURA = luz([20, 22, 26]);
+  const tinta = c => { const l = luz(c); return (l + 0.05) / (LUZ_ESCURA + 0.05) >= 1.05 / (l + 0.05) ? '#14161a' : '#ffffff'; };
 
   const METRICAS = {
     risco: { nome: 'Risco', desc: 'valor em estoque que já está em alerta ou vencido', ramp: RISCO, leg: ['sem risco', 'alto risco'] },
@@ -55,11 +58,11 @@ const Mapa = (() => {
   // Gôndolas 1–8: Frente (F) à direita, Costas (C) à esquerda. 11 em diante: o contrário. 9 e 10: PE à esquerda, PD à direita.
   // O módulo 1 é sempre o mais perto da Frente (ou da PE). Sacaria (19) é uma área livre com pallets.
   const U_NIVEIS = 10;
-  const PE_PD = id => id === 9 || id === 10;
-  const SACARIA = id => (cfgTodas()[id] && cfgTodas()[id].tipo ? cfgTodas()[id].tipo === 'area' : id === 19);
+  const PE_PD = id => cfgG(id).pontas ? cfgG(id).pontas === 'PEPD' : !M.data.universal && [9,10].includes(+id);
+  const SACARIA = id => (cfgTodas()[id] && cfgTodas()[id].tipo ? cfgTodas()[id].tipo === 'area' : !M.data.universal && id === 19);
   const rotuloG = id => (cfgTodas()[id] && cfgTodas()[id].nome) || `Gôndola ${id}`;
-  const pontasDe = id => (!PE_PD(id) && cfgTodas()[id] && cfgTodas()[id].frente ? (cfgTodas()[id].frente === 'E' ? { esq: 'F', dir: 'C' } : { esq: 'C', dir: 'F' }) : PE_PD(id) ? { esq: 'PE', dir: 'PD' } : id <= 8 ? { esq: 'C', dir: 'F' } : { esq: 'F', dir: 'C' });
-  const NOME_LADO = { A: 'Lado A', B: 'Lado B', F: 'Frente', C: 'Costas', PE: 'Ponta esquerda', PD: 'Ponta direita', P: 'Sacaria' };
+  const pontasDe = id => (!PE_PD(id) && cfgTodas()[id] && cfgTodas()[id].frente ? (cfgTodas()[id].frente === 'E' ? { esq: 'F', dir: 'C' } : { esq: 'C', dir: 'F' }) : PE_PD(id) ? { esq: 'PE', dir: 'PD' } : !M.data.universal && id <= 8 ? { esq: 'C', dir: 'F' } : { esq: 'F', dir: 'C' });
+  const NOME_LADO = { A: 'Lado A', B: 'Lado B', F: 'Frente', C: 'Costas', PE: 'Ponta esquerda', PD: 'Ponta direita', P: 'Área livre' };
   const DIM0 = { modulo_c: 140, modulo_l: 40, ponta_c: 100, ponta_p: 40 };
   const emEdicao = () => M.edit || M.editG;
   const dim = () => (emEdicao() && M.draftDim) || M.data.dimensoes || DIM0;
@@ -67,9 +70,9 @@ const Mapa = (() => {
   const cfgG = id => cfgTodas()[id] || {};
   const dimG = id => ({ ...dim(), ...(cfgG(id).dim || {}) });
   const ladosG = id => (cfgG(id).lados === 'A' ? ['A'] : cfgG(id).lados === 'B' ? ['B'] : ['B', 'A']);    // de cima para baixo
-  const nMod = id => cfgG(id).modulos || 5;
+  const nMod = (id, lado) => lado ? Geom.modulosDe(cfgG(id), lado) : Math.max(...ladosG(id).map(l => Geom.modulosDe(cfgG(id), l)));
   const frenteNaEsquerda = id => ['F', 'PE'].includes(pontasDe(id).esq);
-  const colunaDoModulo = (id, n) => (frenteNaEsquerda(id) ? n - 1 : nMod(id) - n);     // posição (0 = esquerda) do módulo n
+  const colunaDoModulo = (id, n) => Geom.colunaModulo(geomG(id), n, frenteNaEsquerda(id));     // posição (0 = esquerda) do módulo n
   // medidas em cm (fonte única do tamanho): módulos × comprimento + pontas, profundidade pelos lados; sacaria usa c e l da área
   const geomG = id => Geom.geometria({ area: SACARIA(id), cfg: cfgG(id), padrao: dim() });
   const setor = (g, lado) => ((M.data.setores || {})[g] || {})[lado] || { nome: '', resp: [] };
@@ -94,22 +97,25 @@ const Mapa = (() => {
       const k = calor(c, true);
       const sel = M.shelf && M.shelf.g === id && M.shelf.chave === chave;
       const estilo = c && !k.vazio ? `style="fill:${k.bg}"` : '';
-      let t = '';
-      if (texto) {
-        const cor = c && !k.vazio ? k.ink : 'var(--faint)';
-        t = `<text x="${x + 6}" y="${y + 14}" font-size="${ponta ? 13 : 11}" font-weight="700" fill="${cor}" opacity=".85">${esc(rotulo)}</text>`;
-        if (!ponta) {
-          if (nome) t += `<text x="${x + w - 6}" y="${y + 13}" text-anchor="end" font-size="10" fill="${cor}" opacity=".9">${esc(nome.length > 22 ? nome.slice(0, 21) + '…' : nome)}</text>`;
-          t += c ? `<text x="${x + w / 2}" y="${y + h / 2 + 1}" text-anchor="middle" font-size="14" font-weight="700" fill="${cor}">${esc(c.pior || '')}</text>
-            <text x="${x + w / 2}" y="${y + h - 6}" text-anchor="middle" font-size="10.5" fill="${cor}">${c.lotes} lote${c.lotes > 1 ? 's' : ''} · ${esc(k.txt)}</text>`
-            : `<text x="${x + w / 2}" y="${y + h / 2 + 5}" text-anchor="middle" font-size="12" fill="var(--faint)">sem lotes</text>`;
+      const legenda = [enderecoDe(id, chave || rotulo), nome, c ? [c.pior, c.lotes + (c.lotes > 1 ? ' lotes' : ' lote'), k.txt].filter(Boolean).join(' · ') : 'sem lotes'].filter(Boolean).join(' — ');
+      let t = '<title>' + esc(legenda) + '</title>';
+      if (texto && w >= 18 && h >= 15) {
+        const cor = c && !k.vazio ? k.ink : 'var(--faint)', largura = Math.max(0, w - 8);
+        const linha = (valor, yy, fonte, peso) => {
+          const curto = Geom.cortaTexto(valor, largura, fonte);
+          return curto ? `<text x="${x + w / 2}" y="${yy}" text-anchor="middle" font-size="${fonte}" font-weight="${peso}" fill="${cor}">${esc(curto)}</text>` : '';
+        };
+        t += linha(ponta ? rotulo : [rotulo, nome].filter(Boolean).join(' · '), y + 12, 11, 700);
+        if (!ponta && h >= 30) {
+          t += linha(c ? (h >= 45 ? c.pior || '' : [c.pior, c.lotes + ' lote(s)'].filter(Boolean).join(' · ')) : 'sem lotes', y + 26, 10, 600);
+          if (c && h >= 45) t += linha(c.lotes + (c.lotes > 1 ? ' lotes · ' : ' lote · ') + k.txt, y + 40, 10, 400);
         }
       }
-      return `<g${extra} class="mp-cel${c ? '' : ' vazia'}${sel ? ' sel' : ''}"${chave && c ? ` data-chave="${esc(chave)}" tabindex="0" role="button" aria-label="${esc(enderecoDe(id, chave))}"` : ''}><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" ${estilo}/>${t}</g>`;
+      return `<g${extra} class="mp-cel${c ? '' : ' vazia'}${sel ? ' sel' : ''}"${chave && c ? ` data-chave="${esc(chave)}" tabindex="0" role="button" aria-label="${esc(legenda)}"` : ''}><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" ${estilo}/>${t}</g>`;
     };
     if (gm.area) {   // sacaria: área livre; pallets cadastrados viram módulos
       const cf = cfgG(id), geral = d ? d.celulas.find(z => z.chave === 'geral') : null, kg = calor(geral, true);
-      let s = `<g class="mp-cel${geral ? '' : ' vazia'}${M.shelf && M.shelf.g === id && M.shelf.chave === 'geral' ? ' sel' : ''}"${geral ? ' data-chave="geral" tabindex="0" role="button"' : ''}><rect x="${ox}" y="${oy}" width="${gm.L}" height="${gm.T}" rx="6" ${geral && !kg.vazio ? `style="fill:${kg.bg}"` : ''}/>${texto ? `<text x="${ox + 10}" y="${oy + 20}" font-size="13" font-weight="700" fill="var(--faint)">Sacaria${geral ? ' · sem pallet definido: ' + geral.lotes + ' lotes' : ''}</text>` : ''}</g>`;
+      let s = `<g class="mp-cel${geral ? '' : ' vazia'}${M.shelf && M.shelf.g === id && M.shelf.chave === 'geral' ? ' sel' : ''}"${geral ? ' data-chave="geral" tabindex="0" role="button"' : ''}><rect x="${ox}" y="${oy}" width="${gm.L}" height="${gm.T}" rx="6" ${geral && !kg.vazio ? `style="fill:${kg.bg}"` : ''}/>${texto ? `<text x="${ox + 10}" y="${oy + 20}" font-size="13" font-weight="700" fill="var(--faint)">Área livre${geral ? ' · sem pallet definido: ' + geral.lotes + ' lotes' : ''}</text>` : ''}</g>`;
       for (const p of cf.pallets || []) s += cel(`P${p.id}`, ox + p.x, oy + p.y, p.c, p.l, `P${p.id}`, p.nome, false, ` data-pal="${p.id}"`);
       return s;
     }
@@ -118,7 +124,7 @@ const Mapa = (() => {
     let s = '';
     for (let m = 1; m <= n; m++) {
       const x = ox + D.ponta_p + colunaDoModulo(id, m) * D.modulo_c;
-      lados.forEach((lado, k) => { s += cel(`${lado}-${m}`, x, yBase + k * D.modulo_l, D.modulo_c, D.modulo_l, String(m), nomes[`${lado}-${m}`], false); });
+      lados.forEach((lado, k) => { if (m > nMod(id, lado)) return; s += cel(`${lado}-${m}`, x, yBase + k * D.modulo_l, D.modulo_c, D.modulo_l, String(m), nomes[`${lado}-${m}`], false); });
     }
     const xDir = ox + D.ponta_p + n * D.modulo_c;
     const pe = celulaPonta(d, pt.esq), pd = celulaPonta(d, pt.dir);
@@ -130,15 +136,15 @@ const Mapa = (() => {
   function svgPlanta(g, d, texto) {
     const gm = geomG(g.id), { L, T } = gm, vert = g.rot === 90;
     let rot = '';
-    if (texto && !vert) {
-      const p = pontasDe(g.id), lados = gm.area ? [] : ladosG(g.id);
+    if (texto && !vert && M.sel === g.id && !emEdicao()) {
+      const lados = gm.area ? [] : ladosG(g.id);
       const tx = (lado, x, y, anchor, tam) => {
         const s = setor(g.id, lado);
-        return `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${tam}" font-weight="700" fill="var(--ink)">${esc(NOME_LADO[lado])}${s.nome ? ' · ' + esc(s.nome) : ''}</text>` +
-          (s.resp.length ? `<text x="${x}" y="${y + tam + 3}" text-anchor="${anchor}" font-size="${tam - 2.5}" fill="var(--muted)">${esc(respTxt(s))}</text>` : '');
+        return `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${tam}" font-weight="700" fill="var(--ink)">${esc(Geom.cortaTexto([NOME_LADO[lado], s.nome].filter(Boolean).join(' · '), L, tam))}</text>` +
+          (s.resp.length ? `<text x="${x}" y="${y + tam + 3}" text-anchor="${anchor}" font-size="${tam - 2.5}" fill="var(--muted)">${esc(Geom.cortaTexto(respTxt(s), L, tam - 2.5))}</text>` : '');
       };
       rot = gm.area ? tx('P', L / 2, -22, 'middle', 15)
-        : (lados.includes('B') ? tx('B', L / 2, -38, 'middle', 15) : '') + (lados.includes('A') ? tx('A', L / 2, T + 24, 'middle', 15) : '') + tx(p.esq, 0, T + 24, 'start', 13) + tx(p.dir, L, T + 24, 'end', 13);
+        : (lados.includes('B') ? tx('B', L / 2, -38, 'middle', 15) : '') + (lados.includes('A') ? tx('A', L / 2, T + 24, 'middle', 15) : '');
     }
     return `<svg viewBox="0 0 ${vert ? T : L} ${vert ? L : T}" width="100%" height="100%" aria-hidden="${texto ? 'false' : 'true'}">${vert ? `<g transform="translate(${T} 0) rotate(90)">` : '<g>'}${formas(g.id, d, { texto })}</g>${rot}</svg>`;
   }
@@ -361,14 +367,14 @@ const Mapa = (() => {
         const yBase = (T - lados.length * D.modulo_l) / 2, yPonta = (T - D.ponta_c) / 2;
         for (let mod = 1; mod <= n; mod++) {
           const x = D.ponta_p + colunaDoModulo(g.id, mod) * D.modulo_c;
-          lados.forEach((lado, k) => poe(`${lado}-${mod}`, x, yBase + k * D.modulo_l, D.modulo_c, D.modulo_l, lados.length === 1 ? [0, lado === 'B' ? -1 : 1] : [0, k === 0 ? -1 : 1], `${lado}${mod}`, lado, false));
+          lados.forEach((lado, k) => mod <= nMod(g.id, lado) && poe(`${lado}-${mod}`, x, yBase + k * D.modulo_l, D.modulo_c, D.modulo_l, lados.length === 1 ? [0, lado === 'B' ? -1 : 1] : [0, k === 0 ? -1 : 1], `${lado}${mod}`, lado, false));
         }
         const pe = celulaPonta(d, pt.esq), pd = celulaPonta(d, pt.dir);
         poe(pe && pe.chave, 0, yPonta, D.ponta_p, D.ponta_c, [-1, 0], pt.esq, pt.esq, false);
         poe(pd && pd.chave, D.ponta_p + n * D.modulo_c, yPonta, D.ponta_p, D.ponta_c, [1, 0], pt.dir, pt.dir, false);
       }
       const c = caixa(g), minhas = caixas.slice(ini), r = respGondola(g.id), resumo = d && d.lotes ? (d.risco ? brlK(d.risco) : 'ok') : '';
-      gondolas.push({ id: g.id, nome: (cfgTodas()[g.id] || {}).nome || '', cx: c.x + c.w / 2, cy: c.y + c.h / 2, tam: Math.max(c.w, c.h), topo: Math.max(...minhas.map(b => b.z)), tag: d && d.vencidos ? d.vencidos : 0, sub: [resumo, r].filter(Boolean).join(' · ') });
+      gondolas.push({ id: g.id, sel: M.sel === g.id, nome: (cfgTodas()[g.id] || {}).nome || '', cx: c.x + c.w / 2, cy: c.y + c.h / 2, tam: Math.max(c.w, c.h), topo: Math.max(...minhas.map(b => b.z)), tag: d && d.vencidos ? d.vencidos : 0, sub: [resumo, r].filter(Boolean).join(' · ') });
     }
     return { largura: L.largura, altura: L.altura, e, caixas, gondolas, rota: M.rota3d ? rota3d(caixas) : null };
   }
@@ -749,7 +755,11 @@ const Mapa = (() => {
     return { n: 0, itens: ids.map(id => {
       const g = L.gondolas.find(x => x.id === id), cf = cfgTodas()[id] || {}, area = SACARIA(id);
       // cópia da configuração (lados, módulos, medidas, nomes dos módulos, pallets). Os responsáveis pelos lados ficam de fora.
-      return { x: g.x, y: g.y, rot: g.rot, cfg: Geom.copiaCfg({ ...cf, tipo: area ? 'area' : 'gondola', ...(area ? { c: cf.c || 600, l: cf.l || 400 } : {}) }) };
+      const forma = area ? { c: cf.c || 600, l: cf.l || 400 } : {
+        lados: ladosG(id).length === 2 ? 'AB' : ladosG(id)[0], modulos: nMod(id),
+        pontas: PE_PD(id) ? 'PEPD' : 'FC', frente: PE_PD(id) ? null : (frenteNaEsquerda(id) ? 'E' : 'D'),
+      };
+      return { x: g.x, y: g.y, rot: g.rot, cfg: Geom.copiaCfg({ ...cf, tipo: area ? 'area' : 'gondola', ...forma }) };
     }) };
   }
   function colaClip(clip, passo) {
@@ -759,7 +769,7 @@ const Mapa = (() => {
     const ocupados = new Set([...L.gondolas.map(g => g.id), ...Object.keys(M.draftG).map(Number), ...M.data.gondolas.map(g => g.id)]);
     const novos = [];
     for (const it of clip.itens) {
-      const id = Geom.proximoLivre(ocupados, 40);
+      const id = Geom.proximoLivre(ocupados, 40, M.data.universal);
       if (id === null) { toast('Não há número livre (1 a 40)', 'bad'); break; }
       ocupados.add(id);
       M.draftG[id] = JSON.parse(JSON.stringify(it.cfg));
@@ -767,8 +777,16 @@ const Mapa = (() => {
       L.gondolas.push(g); novos.push(g);
     }
     if (!novos.length) return;
-    const d = Geom.limitaGrupo(novos.map(g => ({ id: g.id, ...caixa(g) })), 0, 0, limitePerim());      // a cópia fica dentro do perímetro
-    novos.forEach(g => { g.x = r1(g.x + d.dx); g.y = r1(g.y + d.dy); const c = caixa(g); g.w = r1(c.w); g.h = r1(c.h); });
+    const ret = novos.map(g => ({ id: g.id, ...caixa(g) })), outros = L.gondolas.filter(g => !novos.includes(g)).map(caixa), lim = limitePerim();
+    const grupo = Geom.caixaDe(ret), d = Geom.limitaGrupo(ret, 0, 0, lim);
+    const mov = { ...grupo, x: grupo.x + d.dx, y: grupo.y + d.dy };
+    const pos = grupo.w <= lim.w && grupo.h <= lim.h && !outros.some(o => Geom.sobrepoe(mov, o)) ? mov : Geom.posicaoLivre(grupo, outros, lim);
+    if (!pos) {
+      L.gondolas = L.gondolas.filter(g => !novos.includes(g));
+      novos.forEach(g => { delete M.draftG[g.id]; });
+      toast('Não há espaço livre para a cópia. Amplie a planta ou reorganize as gôndolas.', 'bad', 5000); return;
+    }
+    novos.forEach(g => { g.x = r1(g.x + pos.x - grupo.x); g.y = r1(g.y + pos.y - grupo.y); const c = caixa(g); g.w = r1(c.w); g.h = r1(c.h); });
     fixaSel(novos.map(g => g.id)); empilha(); desenhaPalco(); desenhaLateral();
     toast(novos.length > 1 ? `${novos.length} gôndolas criadas: ${novos.map(g => g.id).join(', ')}` : `Gôndola ${novos[0].id} criada`, 'ok', 2500);
   }
@@ -776,7 +794,7 @@ const Mapa = (() => {
     cancelaPrevia();
     const ids = selIds().filter(existe); if (!ids.length) return;
     const L = layoutEditavel(), salvas = M.data.gondolas_cfg || {};
-    for (const id of ids) if ((M.editG && id >= 19) || !salvas[id]) delete M.draftG[id];     // a configuração só some se foi criada agora ou (em Editar gôndolas) é 19 em diante
+    for (const id of ids) if ((M.editG && (M.data.universal || id >= 19)) || !salvas[id]) delete M.draftG[id];     // a configuração só some se foi criada agora ou (em Editar gôndolas) é 19 em diante
     L.gondolas = L.gondolas.filter(g => !ids.includes(g.id));
     fixaSel([]); empilha(); desenhaPalco(); desenhaLateral();
     toast(ids.length > 1 ? `${ids.length} gôndolas tiradas da planta` : `Gôndola ${ids[0]} tirada da planta`, 'ok', 2000);
@@ -852,6 +870,7 @@ const Mapa = (() => {
     const o = M.org, m = $('#orgMsg'), a = $('#orgAplica');
     if (m) { m.hidden = !o.msg; m.className = 'callout ' + (o.ok ? 'ok' : 'warn'); m.innerHTML = esc(o.msg); }
     if (a) a.disabled = !(M.previa && o.ok);
+    marcaVoltar();
     $$('#orgModo button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === o.modo)));
     $$('[data-so]').forEach(el => { el.hidden = !o.modo || !el.dataset.so.split(' ').includes(o.modo); });
   }
@@ -918,7 +937,7 @@ const Mapa = (() => {
 
   // ----- teclado (só nos editores; ignorado quando o foco está num campo) -----
   function tecla(e) {
-    if (!emEdicao() || !$('#canvas')) return;
+    if (M.salvando || !emEdicao() || !$('#canvas')) return;
     const alvo = e.target;
     if (alvo && alvo.closest && alvo.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
     const mod = e.ctrlKey || e.metaKey, k = (e.key || '').toLowerCase();
@@ -990,16 +1009,15 @@ const Mapa = (() => {
       const g = Lx.gondolas.find(x => x.id === M.sel), cf = M.draftG[M.sel];
       if (!g || !cf || !SACARIA(M.sel)) return;
       const c = caixa(g), kcm = c.w / c.aw;
-      const usados = new Set((cf.pallets || []).map(p => p.id)); let id = 1; while (usados.has(id)) id++;
+      const usados = new Set((cf.pallets || []).map(p => p.id)), id = Geom.proximoLivre(usados, 40, true);
+      if (id === null) { toast('Limite de 40 pallets por área.', 'bad'); return; }
       const x = limita(snap5((r.x - c.x) / kcm), 0, (cf.c ?? 600) - 20), y = limita(snap5((r.y - c.y) / kcm), 0, (cf.l ?? 400) - 20);
       cf.pallets = cf.pallets || [];
       cf.pallets.push({ id, x, y, c: Math.min(limita(snap5(r.w / kcm), 20, 600), (cf.c ?? 600) - x), l: Math.min(limita(snap5(r.h / kcm), 20, 600), (cf.l ?? 400) - y), nome: '' });
       M.selPal = id; empilha(); desenhaPalco(); desenhaLateral(); toast('Pallet P' + id + ' criado', 'ok', 2000); return;
     }
     const ocupados = new Set([...Lx.gondolas.map(g => g.id), ...Object.keys(M.draftG).map(Number), ...M.data.gondolas.map(g => g.id)]);
-    let id = null;
-    for (let n = 20; n <= 40 && id === null; n++) if (!ocupados.has(n)) id = n;
-    for (let n = 1; n < 20 && id === null; n++) if (!ocupados.has(n)) id = n;
+    const id = Geom.proximoLivre(ocupados, 40, M.data.universal);
     if (id === null) { toast('Não há número livre (1 a 40)', 'bad'); return; }
     let box;
     if (tipo === 'area') {
@@ -1155,7 +1173,7 @@ const Mapa = (() => {
     const el = $('#frente');
     if (!el) return;
     if (M.edit || M.editG || M.sel === null || SACARIA(M.sel) || M.vista === 'grade' && innerWidth < 700) { el.hidden = true; el.innerHTML = ''; M.frenteKey = null; return; }
-    const id = M.sel, d = M.data.gondolas.find(g => g.id === id), lado = ladoFrente(), n = nMod(id), p = pontasDe(id), s = setor(id, lado);
+    const id = M.sel, d = M.data.gondolas.find(g => g.id === id), lado = ladoFrente(), n = nMod(id, lado), p = pontasDe(id), s = setor(id, lado);
     // Quem olha o lado B está "em cima" do desenho, olhando para baixo: a esquerda dele é o lado direito do desenho. No lado A é o contrário.
     const ordem = Array.from({ length: n }, (_, i) => i + 1).sort((a, b) => (lado === 'B' ? colunaDoModulo(id, b) - colunaDoModulo(id, a) : colunaDoModulo(id, a) - colunaDoModulo(id, b)));
     const esq = lado === 'B' ? p.dir : p.esq, dir = lado === 'B' ? p.esq : p.dir;
@@ -1227,7 +1245,7 @@ const Mapa = (() => {
 
   function lateralEdicao() {
     const L = M.draft, g = L.gondolas.find(x => x.id === M.sel), cam = M.selCam !== null ? L.caminhos[M.selCam] : null;
-    const livres = [...new Set([...Array.from({ length: 19 }, (_, i) => i + 1), ...Object.keys(cfgTodas()).map(Number)])].sort((a, b) => a - b).filter(n => !L.gondolas.some(x => x.id === n));
+    const livres = [...new Set([...Array.from({ length: M.data.universal ? 0 : 19 }, (_, i) => i + 1), ...Object.keys(cfgTodas()).map(Number)])].sort((a, b) => a - b).filter(n => !L.gondolas.some(x => x.id === n));
     const esc2 = escalaPx(), mt = px => Math.round(Geom.pxParaM(px, esc2) * 10) / 10;       // perímetro em metros reais (px = cm × escala)
     return `<div class="card drawer"><div class="head"><div><h2>Editar planta</h2><div class="sub">Arraste as gôndolas e as setas. O tamanho de cada gôndola vem das medidas em cm: as bolinhas mudam essas medidas, igual a Editar gôndolas.</div></div></div>
       <div class="grid" style="gap:14px">
@@ -1235,7 +1253,7 @@ const Mapa = (() => {
         <div><div class="grid" style="grid-template-columns:1fr 1fr;gap:10px"><div><label class="f" for="eLarg">Largura da loja (m)</label><input id="eLarg" type="number" min="${mt(400)}" max="${mt(4000)}" step="0.5" value="${mt(L.largura)}"></div>
           <div><label class="f" for="eAlt">Comprimento da loja (m)</label><input id="eAlt" type="number" min="${mt(300)}" max="${mt(4000)}" step="0.5" value="${mt(L.altura)}"></div></div>
           <div class="xs muted" style="margin-top:6px">Escala do mapa: ${fmtM(esc2)} px por cm (${fmtM(esc2 * 100)} px por metro).</div></div>
-        <div><label class="f">Medidas padrão das prateleiras (cm)</label><div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">${CAMPOS_DIM.map(([k, r]) => `<div><label class="xs muted" for="ed_${k}">${r}</label><input id="ed_${k}" data-edim="${k}" type="number" min="10" max="300" value="${dim()[k]}"></div>`).join('')}</div></div>
+        <div><label class="f">Medidas padrão das prateleiras (cm)</label><div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">${CAMPOS_DIM.map(([k, r, min, max]) => `<div><label class="xs muted" for="ed_${k}">${r}</label><input id="ed_${k}" data-edim="${k}" type="number" required min="${min}" max="${max}" value="${dim()[k]}"></div>`).join('')}</div></div>
         <div><label class="f">Planta da loja (imagem de fundo)</label>
           <div class="editbar"><label class="btn sm" style="cursor:pointer">${ico('image')} Enviar imagem<input id="eFundo" type="file" accept="image/png,image/jpeg,image/webp" hidden></label>
             ${L.fundo ? `<button class="sm danger" id="eSemFundo">Remover</button>` : ''}</div>
@@ -1252,43 +1270,48 @@ const Mapa = (() => {
   }
 
   // ---------- editar gôndolas (lados, módulos, medidas, nomes dos módulos; sacaria = área com pallets) ----------
-  const CAMPOS_DIM = [['modulo_c', 'Módulo: comprimento'], ['modulo_l', 'Módulo: profundidade'], ['ponta_c', 'Ponta: largura'], ['ponta_p', 'Ponta: profundidade']];
+  const CAMPOS_DIM = [['modulo_c', 'Módulo: comprimento', 40, 300], ['modulo_l', 'Módulo: profundidade', 20, 100], ['ponta_c', 'Ponta: largura', 40, 300], ['ponta_p', 'Ponta: profundidade', 10, 100]];
+  const medidaTotal = id => { const g = geomG(id); return `Espaço ocupado: ${r1(g.L)} × ${r1(g.T)} cm (comprimento × profundidade).`; };
 
   function lateralEdicaoG() {
-    const idsLayout = new Set(M.data.layout.gondolas.map(g => g.id));
+    const idsLayout = new Set(M.draftL.gondolas.map(g => g.id));
     const ids = [...new Set([...idsLayout, ...M.data.gondolas.map(g => g.id), ...Object.keys(M.draftG).map(Number)])].sort((a, b) => a - b);
     const livres = Array.from({ length: 40 }, (_, i) => i + 1).filter(n => !ids.includes(n));
+    const sugestao = Geom.proximoLivre(new Set(ids), 40, M.data.universal);
     const id = M.sel, c = id !== null ? (M.draftG[id] = M.draftG[id] || {}) : null;
     let corpo = '<p class="small muted">Clique numa gôndola do mapa ou escolha na lista.</p>';
     if (id !== null) {
       const area = SACARIA(id);
-      const comum = `<div><label class="f" for="gNome">Nome (aparece no mapa)</label><input id="gNome" maxlength="40" placeholder="${area ? 'ex.: Sacaria de cães' : 'ex.: Farmácia'}" value="${esc(c.nome || '')}"></div>
+      const comum = `<div><label class="f" for="gNome">Nome (aparece no mapa)</label><input id="gNome" maxlength="40" placeholder="${area ? 'ex.: Depósito' : 'ex.: Corredor central'}" value="${esc(c.nome || '')}"></div>
         <div><label class="f">Tipo</label><div class="seg" id="gTipo"><button data-t="gondola" aria-pressed="${!area}">Gôndola com módulos</button><button data-t="area" aria-pressed="${area}">Área livre (pallets)</button></div></div>`;
       let resto;
       if (area) {
         c.pallets = c.pallets || [];
-        resto = `<div class="grid" style="grid-template-columns:1fr 1fr;gap:10px"><div><label class="f">Comprimento da área (cm)</label><input id="gAreaC" type="number" min="100" max="3000" value="${c.c ?? 600}"></div>
-          <div><label class="f">Largura da área (cm)</label><input id="gAreaL" type="number" min="100" max="3000" value="${c.l ?? 400}"></div></div>
+        resto = `<div class="grid" style="grid-template-columns:1fr 1fr;gap:10px"><div><label class="f" for="gAreaC">Comprimento da área (cm)</label><input id="gAreaC" type="number" required min="100" max="3000" step="0.1" value="${c.c ?? 600}"></div>
+          <div><label class="f" for="gAreaL">Largura da área (cm)</label><input id="gAreaL" type="number" required min="100" max="3000" step="0.1" value="${c.l ?? 400}"></div></div>
         <div><label class="f">Pallets (módulos da área)</label><div class="xs muted" style="margin-bottom:8px">Endereço do pallet: ${id}-P1, ${id}-P2… Posição e tamanho em cm, a partir do canto superior esquerdo da área.</div>
           ${c.pallets.map((p, i) => `<div class="pal${M.selPal === p.id ? ' sel' : ''}" data-i="${i}"><b>P${p.id}</b><input data-k="nome" placeholder="Nome" maxlength="40" value="${esc(p.nome || '')}" aria-label="Nome do pallet ${p.id}">
-            ${['x', 'y', 'c', 'l'].map(k => `<label class="xs muted">${{ x: 'X', y: 'Y', c: 'Comp.', l: 'Larg.' }[k]}<input data-k="${k}" type="number" min="0" max="3000" value="${p[k]}"></label>`).join('')}
+            ${['x', 'y', 'c', 'l'].map(k => `<label class="xs muted">${{ x: 'X', y: 'Y', c: 'Comp.', l: 'Larg.' }[k]}<input data-k="${k}" type="number" required min="${k === 'x' || k === 'y' ? 0 : 20}" max="${k === 'x' || k === 'y' ? 3000 : 600}" step="0.1" value="${p[k]}"></label>`).join('')}
             <button class="sm danger" data-rem="${i}" aria-label="Remover pallet ${p.id}">${ico('minus')}</button></div>`).join('')}
           <button class="sm" id="gAddPal">${ico('plus')} Adicionar pallet</button></div>`;
       } else {
         const D = dimG(id), lados = ladosG(id), n = nMod(id), nomes = c.nomes || {};
         resto = `<div><label class="f">Lados com prateleira</label><div class="seg" id="gLados"><button data-l="AB" aria-pressed="${lados.length === 2}">A e B</button><button data-l="B" aria-pressed="${lados.length === 1 && lados[0] === 'B'}">Só B (cima)</button><button data-l="A" aria-pressed="${lados.length === 1 && lados[0] === 'A'}">Só A (baixo)</button></div></div>
-          <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px"><div><label class="f" for="gMod">Módulos por lado</label><input id="gMod" type="number" min="1" max="${U_NIVEIS}" value="${n}"></div>
+          <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">${lados.map(l => `<div><label class="f" for="gMod${l}">Módulos · lado ${l}</label><input id="gMod${l}" data-modulos="${l}" type="number" min="1" max="${U_NIVEIS}" value="${nMod(id,l)}"></div>`).join('')}
+            <div><label class="f" for="gPontas">Pontas</label><select id="gPontas"><option value="FC" ${!PE_PD(id) ? 'selected' : ''}>Frente e costas</option><option value="PEPD" ${PE_PD(id) ? 'selected' : ''}>Esquerda e direita</option></select></div>
             ${PE_PD(id) ? '' : `<div><label class="f" for="gFrente">Ponta da Frente</label><select id="gFrente"><option value="" ${!c.frente ? 'selected' : ''}>Automática</option><option value="E" ${c.frente === 'E' ? 'selected' : ''}>À esquerda</option><option value="D" ${c.frente === 'D' ? 'selected' : ''}>À direita</option></select></div>`}</div>
           <div><label class="f">Medidas desta gôndola (cm) <span class="muted">— vazio usa o padrão da loja</span></label>
-            <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">${CAMPOS_DIM.map(([k, r]) => `<div><label class="xs muted" for="gd_${k}">${r}</label><input id="gd_${k}" data-dim="${k}" type="number" min="10" max="300" placeholder="${dim()[k]}" value="${(c.dim || {})[k] ?? ''}"></div>`).join('')}</div></div>
+            <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">${CAMPOS_DIM.map(([k, r, min, max]) => `<div><label class="xs muted" for="gd_${k}">${r}</label><input id="gd_${k}" data-dim="${k}" type="number" min="${min}" max="${max}" step="0.1" placeholder="${dim()[k]}" value="${(c.dim || {})[k] ?? ''}"></div>`).join('')}</div></div>
+          <output id="gMedidaTotal" class="small muted" aria-live="polite">${esc(medidaTotal(id))}</output>
+          <details><summary>Como medir e configurar a gôndola?</summary><p class="small muted">Conte os módulos de cada lado separadamente. O lado maior define o comprimento total; o módulo 1 fica junto à frente ou à ponta esquerda. Comprimento do módulo é a medida ao longo da gôndola; profundidade é da frente para trás. As pontas ficam nos extremos. Se o campo estiver vazio, usamos as medidas padrão da loja. Confira o espaço de circulação antes de salvar.</p></details>
           <div><label class="f" for="gAlt">Altura no 3D (cm) <span class="muted">— vazio usa a altura padrão (${(typeof Mapa3D !== 'undefined' && Mapa3D.cfg().gondola) || 220} cm). Ex.: bancada 120</span></label><input id="gAlt" type="number" min="20" max="400" placeholder="padrão" value="${c.altura ?? ''}"></div>
-          <div><label class="f">Nome de cada módulo <span class="muted">(opcional, o módulo 1 fica junto da Frente)</span></label>
-            ${lados.map(l => `<div class="xs muted" style="margin:8px 0 4px">${NOME_LADO[l]}</div><div class="nomes-mod">${Array.from({ length: n }, (_, i) => `<input data-nome="${l}-${i + 1}" placeholder="${i + 1}" maxlength="40" value="${esc(nomes[`${l}-${i + 1}`] || '')}" aria-label="Nome do módulo ${i + 1} do ${NOME_LADO[l]}">`).join('')}</div>`).join('')}</div>`;
+          <div><label class="f">Nome de cada módulo <span class="muted">(opcional, o módulo 1 fica junto à ${PE_PD(id) ? 'ponta esquerda' : 'frente'})</span></label>
+            ${lados.map(l => `<div class="xs muted" style="margin:8px 0 4px">${NOME_LADO[l]}</div><div class="nomes-mod">${Array.from({ length: nMod(id,l) }, (_, i) => `<input data-nome="${l}-${i + 1}" placeholder="${i + 1}" maxlength="40" value="${esc(nomes[`${l}-${i + 1}`] || '')}" aria-label="Nome do módulo ${i + 1} do ${NOME_LADO[l]}">`).join('')}</div>`).join('')}</div>`;
       }
-      corpo = comum + resto + (id >= 19 ? `<div><button class="sm danger" id="gRemove">${ico('minus')} Remover ${esc(rotuloG(id))} do mapa</button></div>` : '');
+      corpo = comum + resto + (M.data.universal || id >= 19 ? `<div><button class="sm danger" id="gRemove">${ico('minus')} Remover ${esc(rotuloG(id))} do mapa</button></div>` : '');
     }
     const nova = livres.length ? `<details class="nova-g"><summary>${ico('plus')} Nova gôndola ou área</summary>
-        <div class="grid" style="grid-template-columns:90px 1fr;gap:10px;margin-top:10px"><div><label class="f" for="gnNum">Número</label><select id="gnNum">${livres.map(n => `<option value="${n}" ${n === Math.max(20, livres[0]) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        <div class="grid" style="grid-template-columns:90px 1fr;gap:10px;margin-top:10px"><div><label class="f" for="gnNum">Número</label><select id="gnNum">${livres.map(n => `<option value="${n}" ${n === sugestao ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
           <div><label class="f" for="gnNome">Nome</label><input id="gnNome" maxlength="40" placeholder="ex.: Farmácia, Aquarismo, Ponta de promoção"></div></div>
         <div class="seg" id="gnTipo" style="margin:10px 0"><button data-t="gondola" aria-pressed="true">Gôndola com módulos</button><button data-t="area" aria-pressed="false">Área livre (pallets)</button></div>
         <button class="sm primary" id="gnCria">${ico('plus')} Criar e posicionar no mapa</button></details>` : '';
@@ -1299,7 +1322,7 @@ const Mapa = (() => {
           <div class="editbar"><button class="sm${M.desenhando === 'gondola' ? ' primary' : ''}" id="gDesGond">${ico('edit')} Desenhar gôndola</button><button class="sm${M.desenhando === 'area' ? ' primary' : ''}" id="gDesArea">${ico('edit')} Desenhar área livre</button>${botaoPerim()}${id !== null && SACARIA(id) ? `<button class="sm${M.desenhando === 'pallet' ? ' primary' : ''}" id="gDesPal">${ico('edit')} Desenhar pallet</button>` : ''}</div>
           ${M.desenhando ? '<div class="callout" style="margin-top:8px">' + ico('info') + '<div>Clique e arraste no mapa para desenhar o retângulo. <b>Esc</b> cancela.</div></div>' : '<div class="xs muted" style="margin-top:6px">Clique e arraste no mapa, como num CAD. Depois ajuste o tamanho pelas alças nos quatro lados e nos cantos.</div>'}</div>
         ${nova}
-        <div><label class="f" for="gSel">Gôndola</label><select id="gSel"><option value="">Escolha…</option>${ids.map(i => `<option value="${i}" ${i === id ? 'selected' : ''}>${i} · ${esc(((M.draftG[i] || {}).nome) || (i === 19 ? 'Sacaria de gatos' : 'Gôndola'))}</option>`).join('')}</select></div>
+        <div><label class="f" for="gSel">Gôndola</label><select id="gSel"><option value="">Escolha…</option>${ids.map(i => `<option value="${i}" ${i === id ? 'selected' : ''}>${i} · ${esc(((M.draftG[i] || {}).nome) || (SACARIA(i) ? 'Área livre' : 'Gôndola'))}</option>`).join('')}</select></div>
         ${corpo}
         <div class="editbar" style="justify-content:flex-end"><button id="gCancela">Cancelar</button><button class="primary" id="gSalva">${ico('check')} Salvar gôndolas</button></div>
       </div></div>`;
@@ -1307,35 +1330,94 @@ const Mapa = (() => {
 
   // posição inicial de uma gôndola nova na planta (embaixo, em fila)
   function caixaInicial(L, id) {
-    const vert = PE_PD(id), t = Geom.tamanhoCaixa(geomG(id), vert ? 90 : 0, escalaPx()), n = L.gondolas.length;      // tamanho vem das medidas em cm
-    return { id, x: 60 + (n % 5) * 190, y: Math.min(L.altura - 60, 60 + Math.floor(n / 5) * 90), w: r1(t.w), h: r1(t.h), rot: vert ? 90 : 0 };
+    const vert = PE_PD(id), t = Geom.tamanhoCaixa(geomG(id), vert ? 90 : 0, escalaPx());
+    const pos = Geom.posicaoLivre(t, L.gondolas.map(caixa), { x: 0, y: 0, w: L.largura, h: L.altura });
+    return pos ? { id, ...pos, w: r1(t.w), h: r1(t.h), rot: vert ? 90 : 0 } : null;
   }
 
   // sai do editor descartando o rascunho (ou depois de salvar)
   function fechaEdicao() {
+    if (M.salvando) return;
     cancelaDesenho(); clearTimeout(M.nudgeT);
     M.edit = false; M.editG = false; M.draft = null; M.draftL = null; M.draftG = null; M.draftDim = null; M.hist = null; M.previa = null; M.multi = [];
     M.sel = null; M.selPal = null; M.selCam = null; M.selPt = null; M.selPerim = false; M.guias = [];
     montaTudo();
   }
 
-  // grava medidas padrão e configuração das gôndolas (só se mudaram) e depois a planta, com as caixas já derivadas das medidas
+  function recebeGondolas(cfg) {
+    M.data.gondolas_cfg = cfg;
+    M.draftG = JSON.parse(JSON.stringify(cfg));
+    const config = Geom.enderecamento(cfg, M.data.universal);
+    Object.assign(M.data, config); setAreas(config.areas, config);
+  }
+  // Medidas padrão, configuração das gôndolas e planta (com as caixas já derivadas das medidas) vão num pedido só: grava tudo ou nada.
   async function salvaTudo() {
     cancelaPrevia(false);
     const L = layoutEditavel();
     Geom.sincronizaCaixas(L, id => geomG(id));
     const mudou = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
-    if (mudou(M.draftDim, M.data.dimensoes)) M.data.dimensoes = await api('/api/dimensoes', { method: 'PUT', body: M.draftDim });
-    if (mudou(M.draftG, M.data.gondolas_cfg || {})) {
-      M.data.gondolas_cfg = await api('/api/gondolas', { method: 'PUT', body: M.draftG });
-      M.data.areas = Object.entries(M.data.gondolas_cfg).filter(([, v]) => v.tipo === 'area').map(([k]) => +k);
+    const layout = { ...L, provisorio: false };
+    if (!M.data.revisao_mapa) return salvaPorPartes(layout, mudou);
+    const body = { revisao: M.data.revisao_mapa, layout };
+    if (mudou(M.draftDim, M.data.dimensoes)) body.dimensoes = M.draftDim;
+    if (mudou(M.draftG, M.data.gondolas_cfg || {})) body.gondolas = M.draftG;
+    const r = await api('/api/mapa', { method: 'PUT', body });
+    M.data.dimensoes = r.dimensoes; M.data.layout = r.layout; M.data.revisao_mapa = r.revisao_mapa;
+    recebeGondolas(r.gondolas_cfg);
+  }
+  // Servidor anterior à 0.3.1-piloto.3: ainda não sabe gravar o mapa de uma vez.
+  async function salvaPorPartes(layout, mudou) {
+    const gravados = [];
+    try {
+      if (mudou(M.draftDim, M.data.dimensoes)) {
+        M.data.dimensoes = await api('/api/dimensoes', { method: 'PUT', body: M.draftDim });
+        M.draftDim = { ...M.data.dimensoes }; gravados.push('medidas padrão');
+      }
+      if (mudou(M.draftG, M.data.gondolas_cfg || {})) {
+        // O PUT devolve a configuração já validada. Não deixe uma consulta de
+        // apoio falhar entre este salvamento e a gravação da planta.
+        recebeGondolas(await api('/api/gondolas', { method: 'PUT', body: M.draftG }));
+        gravados.push('configuração das gôndolas');
+      }
+      M.data.layout = await api('/api/layout', { method: 'PUT', body: layout });
+    } catch (erro) {
+      if (gravados.length) {
+        // Releia a cópia validada no próprio editor, sem descartar o rascunho da planta.
+        desenhaPalco(); desenhaLateral();
+        throw new Error('Salvamento parcial: ' + gravados.join(' e ') + ' foram salvas. A planta ainda não foi confirmada. O editor continua aberto; confira e tente salvar novamente. ' + erro.message);
+      }
+      throw erro;
     }
-    M.data.layout = await api('/api/layout', { method: 'PUT', body: { ...L, provisorio: false } });
+  }
+
+  // Uma operação de salvar por vez. O rascunho não pode mudar ou ser fechado
+  // enquanto os pedidos estão em andamento.
+  function estadoSalvamento(ocupado) {
+    for (const q of ['#stage', '#lateral']) {
+      const el = $(q);
+      if (el) { el.inert = ocupado; if (ocupado) el.setAttribute('aria-busy', 'true'); else el.removeAttribute('aria-busy'); }
+    }
+    for (const q of ['#gSalva', '#gCancela', '#eSalva', '#eCancela']) {
+      const b = $(q); if (b) b.disabled = ocupado;
+    }
+  }
+  async function confirmaSalvamento(msg) {
+    if (M.salvando || !emEdicao()) return;
+    M.salvando = true; estadoSalvamento(true);
+    let ok = false, conflito = false;
+    try { await salvaTudo(); ok = true; }
+    catch (er) { conflito = !!er.dados?.mapa_mudou; if (!conflito) toast(er.message, 'bad', 5000); }
+    finally { M.salvando = false; estadoSalvamento(false); }
+    if (ok) { toast(msg, 'ok'); fechaEdicao(); }
+    if (!conflito) return;
+    if (confirm('O mapa mudou depois que você abriu o editor: outra pessoa salvou, ou um salvamento seu demorou a responder. Esta edição não foi gravada.\n\nAbrir o mapa atual? A edição que está na tela será descartada.')) {
+      fechaEdicao(); await render(M.view, M.ctx);
+    } else toast('Sua edição continua na tela, sem gravar. Para salvar, será preciso abrir o mapa atual e refazer a mudança.', 'bad', 7000);
   }
 
   function ligaEdicaoG() {
     const id = M.sel, c = id !== null ? M.draftG[id] : null;
-    const redesenha = () => desenhaPalco();
+    const redesenha = () => { desenhaPalco(); const total = $('#gMedidaTotal'); if (total && id !== null) total.textContent = medidaTotal(id); };
     ligaSelecao();
     $('#gSel').addEventListener('change', e => { fixaSel(e.target.value ? [+e.target.value] : []); desenhaPalco(); desenhaLateral(); });
     ligaPerim();
@@ -1348,14 +1430,14 @@ const Mapa = (() => {
       nova.addEventListener('click', () => {
         const n = +$('#gnNum').value, tipo = $('#gnTipo button[aria-pressed=true]').dataset.t, nome = $('#gnNome').value.trim();
         M.draftG[n] = tipo === 'area' ? { tipo, nome, c: 600, l: 400, pallets: [] } : { tipo, nome, lados: 'AB', modulos: 5, dim: null, nomes: {} };
-        M.draftL.gondolas.push(caixaInicial(M.draftL, n));
+        const box = caixaInicial(M.draftL, n);
+        if (!box) { delete M.draftG[n]; toast('Não há espaço livre. Amplie a planta ou desenhe uma gôndola menor.', 'bad', 5000); return; }
+        M.draftL.gondolas.push(box);
         fixaSel([n]); M.selPal = null; empilha(); desenhaPalco(); desenhaLateral();
       });
     }
     $('#gCancela').addEventListener('click', fechaEdicao);
-    $('#gSalva').addEventListener('click', async () => {
-      try { await salvaTudo(); toast('Gôndolas salvas', 'ok'); fechaEdicao(); } catch (er) { toast(er.message, 'bad', 5000); }
-    });
+    $('#gSalva').addEventListener('click', () => confirmaSalvamento('Gôndolas salvas'));
     if (id === null) return;
     $('#gNome').addEventListener('change', e => { c.nome = e.target.value.trim(); desenhaPalco(); });
     $('#gTipo').addEventListener('click', e => {
@@ -1366,43 +1448,69 @@ const Mapa = (() => {
     });
     const rem = $('#gRemove');
     if (rem) rem.addEventListener('click', () => {
-      if (!confirm(`Tirar ${rotuloG(id)} do mapa? Os lotes com esse endereço continuam no estoque.`)) return;
+      if (!confirm(`Tirar ${rotuloG(id)} da estrutura e do mapa? Se houver estoque no endereço, o sistema não permitirá salvar.`)) return;
       delete M.draftG[id]; M.draftL.gondolas = M.draftL.gondolas.filter(g => g.id !== id); M.sel = null; M.selPal = null; desenhaPalco(); desenhaLateral();
     });
     if (SACARIA(id)) {
-      $('#gAreaC').addEventListener('change', e => { c.c = +e.target.value; redesenha(); });
-      $('#gAreaL').addEventListener('change', e => { c.l = +e.target.value; redesenha(); });
+      $('#gAreaC').addEventListener('change', e => { if (!e.target.reportValidity()) { e.target.value = c.c ?? 600; return; } c.c = +e.target.value; redesenha(); });
+      $('#gAreaL').addEventListener('change', e => { if (!e.target.reportValidity()) { e.target.value = c.l ?? 400; return; } c.l = +e.target.value; redesenha(); });
       $('#gAddPal').addEventListener('click', () => {
-        const usados = new Set(c.pallets.map(p => p.id)); let n = 1; while (usados.has(n)) n++;
-        c.pallets.push({ id: n, x: 10 + (c.pallets.length % 5) * 130, y: 10 + Math.floor(c.pallets.length / 5) * 110, c: 120, l: 100, nome: '' });
+        const usados = new Set(c.pallets.map(p => p.id)), n = Geom.proximoLivre(usados, 40, true);
+        if (n === null) { toast('Limite de 40 pallets por área.', 'bad'); return; }
+        const lim = { x: 0, y: 0, w: c.c ?? 600, h: c.l ?? 400 };
+        const tamanho = { w: Math.min(120, lim.w), h: Math.min(100, lim.h) };
+        const pos = Geom.posicaoLivre(tamanho, c.pallets.map(p => ({ x: p.x, y: p.y, w: p.c, h: p.l })), lim);
+        if (!pos) { toast('Sem espaço para um pallet padrão. Desenhe um menor na área.', 'bad', 5000); return; }
+        c.pallets.push({ id: n, ...pos, c: tamanho.w, l: tamanho.h, nome: '' });
         desenhaPalco(); desenhaLateral();
       });
       $$('.pal').forEach(row => {
         const p = c.pallets[+row.dataset.i];
         row.addEventListener('click', e => { if (e.target.closest('input, button')) return; M.selPal = p.id; desenhaPalco(); desenhaLateral(); });
-        $$('input', row).forEach(inp => inp.addEventListener('change', () => { p[inp.dataset.k] = inp.dataset.k === 'nome' ? inp.value : +inp.value; redesenha(); }));
+        $$('input', row).forEach(inp => inp.addEventListener('change', () => {
+          const k = inp.dataset.k;
+          if (k === 'nome') p[k] = inp.value.trim();
+          else { if (!inp.reportValidity()) { inp.value = p[k]; return; } p[k] = +inp.value; }
+          redesenha();
+        }));
         $('[data-rem]', row).addEventListener('click', () => { c.pallets.splice(+row.dataset.i, 1); desenhaPalco(); desenhaLateral(); });
       });
       return;
     }
-    $$('#gLados button').forEach(b => b.addEventListener('click', () => { c.lados = b.dataset.l; c.nomes = Object.fromEntries(Object.entries(c.nomes || {}).filter(([k]) => c.lados.includes(k[0]))); desenhaPalco(); desenhaLateral(); }));
-    $('#gMod').addEventListener('change', e => {
-      c.modulos = Math.max(1, Math.min(U_NIVEIS, +e.target.value || 5));
-      c.nomes = Object.fromEntries(Object.entries(c.nomes || {}).filter(([k]) => +k.split('-')[1] <= c.modulos));
+    $$('#gLados button').forEach(b => b.addEventListener('click', () => { c.lados = b.dataset.l; c.porLado = Object.fromEntries([...c.lados].map(l => [l,nMod(id,l)])); c.modulos = Math.max(...Object.values(c.porLado)); c.nomes = Object.fromEntries(Object.entries(c.nomes || {}).filter(([k]) => c.lados.includes(k[0]))); desenhaPalco(); desenhaLateral(); }));
+    $$('[data-modulos]').forEach(el => el.addEventListener('change', () => {
+      if (!el.value || !el.reportValidity()) { el.value = nMod(id,el.dataset.modulos); return; }
+      c.porLado = Object.fromEntries(ladosG(id).map(l => [l, l === el.dataset.modulos ? el.valueAsNumber : nMod(id,l)]));
+      c.modulos = Math.max(...Object.values(c.porLado));
+      c.nomes = Object.fromEntries(Object.entries(c.nomes || {}).filter(([k]) => +k.split('-')[1] <= nMod(id,k[0])));
       desenhaPalco(); desenhaLateral();
-    });
+    }));
+    $('#gPontas').addEventListener('change', e => { c.pontas = e.target.value; desenhaPalco(); desenhaLateral(); });
     const fr = $('#gFrente'); if (fr) fr.addEventListener('change', e => { c.frente = e.target.value || null; desenhaPalco(); });
     $$('[data-dim]').forEach(inp => inp.addEventListener('change', () => {
       c.dim = c.dim || {};
+      if (!inp.reportValidity()) { inp.value = c.dim[inp.dataset.dim] ?? ''; return; }
       if (inp.value === '') delete c.dim[inp.dataset.dim]; else c.dim[inp.dataset.dim] = +inp.value;
-      desenhaPalco();
+      redesenha();
     }));
-    const alt = $('#gAlt'); if (alt) alt.addEventListener('change', () => { if (alt.value === '') delete c.altura; else c.altura = Math.max(20, Math.min(400, +alt.value || 220)); });
+    const alt = $('#gAlt'); if (alt) alt.addEventListener('change', () => {
+      if (!alt.reportValidity()) { alt.value = c.altura ?? ''; return; }
+      if (alt.value === '') delete c.altura; else c.altura = +alt.value;
+      redesenha();
+    });
     $$('[data-nome]').forEach(inp => inp.addEventListener('change', () => { c.nomes = c.nomes || {}; if (inp.value.trim()) c.nomes[inp.dataset.nome] = inp.value.trim(); else delete c.nomes[inp.dataset.nome]; }));
+  }
+
+  // Estados do editor que o Esc desfaz, marcados no #stage para o botão voltar do app (mobile/src/sfapp.js) enxergar.
+  function marcaVoltar() {
+    const st = $('#stage'); if (!st) return;
+    st.toggleAttribute('data-previa', !!M.previa);
+    st.toggleAttribute('data-selecao', emEdicao() && (selIds().length > 0 || M.selCam !== null || M.selPt !== null || M.selPerim));
   }
 
   function desenhaLateral() {
     const el = $('#lateral');
+    marcaVoltar();
     desenhaFrente();
     if (!el) return;
     const editando = M.editG || M.edit, aberto = editando || M.sel !== null;
@@ -1430,7 +1538,10 @@ const Mapa = (() => {
       L[campo] = px; e.target.value = Math.round(Geom.pxParaM(px, escalaPx()) * 10) / 10; desenhaPalco();
     });
     perimM('#eLarg', 'largura', 'x', 400); perimM('#eAlt', 'altura', 'y', 300);
-    $$('[data-edim]').forEach(inp => inp.addEventListener('change', () => { M.draftDim[inp.dataset.edim] = +inp.value; desenhaPalco(); }));      // muda as medidas padrão: as caixas se redimensionam na hora
+    $$('[data-edim]').forEach(inp => inp.addEventListener('change', () => {
+      if (!inp.reportValidity()) { inp.value = M.draftDim[inp.dataset.edim]; return; }
+      M.draftDim[inp.dataset.edim] = +inp.value; desenhaPalco();
+    }));      // muda as medidas padrão: as caixas se redimensionam na hora
     const op = $('#eOp'); if (op) op.addEventListener('input', e => { L.fundo_opacidade = +e.target.value; const bg = $('#canvas .bg'); if (bg) bg.style.opacity = L.fundo_opacidade; });
     const sf = $('#eSemFundo'); if (sf) sf.addEventListener('click', () => { L.fundo = null; desenhaPalco(); desenhaLateral(); });
     $('#eFundo').addEventListener('change', async e => {
@@ -1440,8 +1551,9 @@ const Mapa = (() => {
     const gi = $('#eGira'); if (gi) gi.addEventListener('click', giraSel);
     const rm = $('#eRemove'); if (rm) rm.addEventListener('click', excluiSel);
     $$('[data-add]').forEach(b => b.addEventListener('click', () => {
-      const id = +b.dataset.add, vert = PE_PD(id), t = Geom.tamanhoCaixa(geomG(id), vert ? 90 : 0, escalaPx());
-      L.gondolas.push({ id, x: 60 + (id % 5) * 40, y: 60, w: r1(t.w), h: r1(t.h), rot: vert ? 90 : 0 }); fixaSel([id]); M.selCam = null; M.selPt = null; empilha(); desenhaPalco(); desenhaLateral();
+      const id = +b.dataset.add, box = caixaInicial(L, id);
+      if (!box) { toast('Não há espaço livre. Amplie a planta ou reorganize as gôndolas.', 'bad', 5000); return; }
+      L.gondolas.push(box); fixaSel([id]); M.selCam = null; M.selPt = null; empilha(); desenhaPalco(); desenhaLateral();
     }));
     const cs = L.caminhos;
     $('#cNovo').addEventListener('click', () => { const x = Math.round(L.largura / 2 / 5) * 5, y = Math.round(L.altura / 2 / 5) * 5; cs.push({ curva: false, pts: [{ x: x - 60, y }, { x: x + 60, y }] }); M.selCam = cs.length - 1; M.selPt = null; desenhaPalco(); desenhaLateral(); });
@@ -1450,9 +1562,7 @@ const Mapa = (() => {
     const cb = $('#cBif'); if (cb) cb.addEventListener('click', () => { const p = cs[M.selCam].pts[M.selPt]; cs.push({ curva: false, pts: [{ x: p.x, y: p.y }, { x: p.x + 70, y: p.y + 40 }] }); M.selCam = cs.length - 1; M.selPt = 1; desenhaFluxo(); desenhaLateral(); });
     const cp = $('#cRemPt'); if (cp) cp.addEventListener('click', () => { cs[M.selCam].pts.splice(M.selPt, 1); M.selPt = null; desenhaFluxo(); desenhaLateral(); });
     $('#eCancela').addEventListener('click', fechaEdicao);
-    $('#eSalva').addEventListener('click', async () => {
-      try { await salvaTudo(); toast('Planta salva', 'ok'); fechaEdicao(); } catch (er) { toast(er.message, 'bad', 5000); }
-    });
+    $('#eSalva').addEventListener('click', () => confirmaSalvamento('Planta salva'));
   }
 
   // reduz a planta enviada para caber no limite (~1 MB)
@@ -1484,6 +1594,9 @@ const Mapa = (() => {
     return `<div class="legendbar"><span>${m.leg[0]}</span><span class="ramp" style="--r0:${a};--r1:${b};--r2:${c2};--r3:${d}"></span><span>${m.leg[1]}</span></div>`;
   }
 
+  // No app instalado o endereço da página é deste aparelho: o link sai com o do servidor da loja. Sem servidor, não há link.
+  const baseDoLink = () => (window.SFApp ? (SFApp.servidor() ? SFApp.servidor() + '/' : null) : location.origin + location.pathname);
+
   function montaTudo() {
     const v = M.view, L = M.data.layout;
     if (M.cam && M.cam.fit) M.cam = null;
@@ -1507,7 +1620,7 @@ const Mapa = (() => {
             <p>As gôndolas estão em grade. ${M.ctx.admin ? 'Em Editar → Editar planta, ajuste posições, medidas, setas de fluxo e imagem de fundo.' : 'Peça a um administrador para definir a planta real.'}</p>
           </details>` : ''}
         </div>
-        ${tresD() ? `<div class="editbar map-extra"><span class="tl3"><label for="tl" class="xs muted">Daqui a</label><input id="tl" type="range" min="0" max="120" step="5" value="${M.dias3d || 0}" aria-label="Ver como a loja fica daqui a alguns dias"><b id="tlv">${M.dias3d ? M.dias3d + ' d' : 'hoje'}</b></span><button id="rota3d" aria-pressed="${!!M.rota3d}" title="Desenha no chão o caminho para conferir os módulos mais importantes">Rota do dia</button><button id="link3d" title="Copia um link que abre o mapa exatamente neste ponto de vista">Copiar link</button></div>` : ''}
+        ${tresD() ? `<div class="editbar map-extra"><span class="tl3"><label for="tl" class="xs muted">Daqui a</label><input id="tl" type="range" min="0" max="120" step="5" value="${M.dias3d || 0}" aria-label="Ver como a loja fica daqui a alguns dias"><b id="tlv">${M.dias3d ? M.dias3d + ' d' : 'hoje'}</b></span><button id="rota3d" aria-pressed="${!!M.rota3d}" title="Desenha no chão o caminho para conferir os módulos mais importantes">Rota do dia</button>${baseDoLink() ? '<button id="link3d" title="Copia um link que abre o mapa exatamente neste ponto de vista">Copiar link</button>' : ''}</div>` : ''}
       </section>
       <div id="orfas" style="margin-bottom:12px"></div>
       <div class="stage-wrap">
@@ -1542,7 +1655,7 @@ const Mapa = (() => {
     const lk = $('#link3d', v);
     if (lk) lk.addEventListener('click', async () => {
       const est = { c: Mapa3D.estado(), m: M.metric, s: M.sel, h: M.shelf ? M.shelf.chave : null, d: M.dias3d || 0 };
-      const url = location.origin + location.pathname + '#/mapa?v=' + btoa(JSON.stringify(est));
+      const url = baseDoLink() + '#/mapa?v=' + btoa(JSON.stringify(est));
       try { await navigator.clipboard.writeText(url); toast('Link copiado: abre o mapa neste ponto de vista.', 'ok', 3500); } catch { prompt('Copie o link:', url); }
     });
     const ed = $('#editar', v);
@@ -1587,15 +1700,16 @@ const Mapa = (() => {
     M.view = view; M.ctx = ctx; M.cam = null; M.dias3d = est && est.d ? est.d : 0; M.rota3d = false; M.anim = true; M.frenteKey = null; M.metric = lsGet('mapaMetrica', 'risco'); M.vista = lsGet('mapaVista', innerWidth < 760 ? 'grade' : 'planta'); M.edit = false; M.draft = null; M.selCam = null; M.selPt = null; M.editG = false; M.draftG = null; M.draftDim = null; M.hist = null; M.previa = null; M.multi = [];
     view.innerHTML = `<div class="skeleton" style="height:480px;border-radius:18px"></div>`;
     const [data, cfg] = await Promise.all([api('/api/mapa'), api('/api/config')]);
-    data.faixas = cfg.faixas; setAreas(data.areas);
+    data.faixas = cfg.faixas; setAreas(data.areas, cfg);
     M.data = data;
     if (est) { M.vista = '3d'; if (est.m) M.metric = est.m; M.sel = est.s ?? null; if (est.s !== null && est.s !== undefined && est.h) M.shelf = { g: est.s, chave: est.h }; M.pendEstado = est.c || null; }
     // layout antigo (caixas w/h fixas, sem escala): ganha a escala mediana e as caixas passam a ser derivadas das medidas em cm, mantendo o centro
     M.data.layout = Geom.migrarLayout(data.layout, id => geomG(id)).layout;
-    if (M.sel !== null && !data.gondolas.some(g => g.id === M.sel)) M.sel = null;
+    const temGondola = id => data.layout.gondolas.some(g => g.id === id) || data.gondolas.some(g => g.id === id);
+    if (M.sel !== null && !temGondola(M.sel)) M.sel = null;
     montaTudo();
     const destino = Number(q?.get('g'));
-    if (!est && destino > 0 && data.gondolas.some(g => g.id === destino)) {
+    if (!est && destino > 0 && temGondola(destino)) {
       escolheGondola(destino);
       if (M.vista === 'grade') $('#stage .gt.sel')?.scrollIntoView({ block: 'nearest' });
     }

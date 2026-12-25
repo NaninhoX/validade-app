@@ -2,9 +2,14 @@
   const dt = iso => iso ? iso.split('-').reverse().join('/') : '';
   const dm = iso => iso ? iso.split('-').reverse().slice(0, 2).join('/') : '';
   const num = n => n.toLocaleString('pt-BR');
-  $('#imprime').addEventListener('click', () => window.print());
+  const imprime = $('#imprime'), ajuda = $('#relAjuda');
+  imprime.addEventListener('click', () => {
+    if (imprime.disabled) return;
+    if (window.SFApp) { ajuda.textContent = 'Para imprimir, abra esta tela no computador da loja.'; return; }   // no app, window.print não faz nada
+    window.print();
+  });
   let b;
-  try { b = await api('/api/briefing-semanal'); } catch (e) { $('#folha').innerHTML = `<p class="erro">${esc(e.message)}</p>`; return; }
+  try { b = await api('/api/briefing-semanal'); } catch (e) { $('#folha').innerHTML = `<p class="erro">${esc(e.message)}</p>`; ajuda.textContent = 'Não foi possível carregar. Recarregue a página antes de imprimir.'; return; }
 
   // Delta com seta. `fmt` formata o valor absoluto; sem base de comparação, diz isso em vez de inventar.
   const delta = (v, fmt, base) => {
@@ -44,7 +49,7 @@
     <h2>1. Indicadores <span>esta semana contra a anterior</span></h2>
     <div class="kpis kpis4">
       ${kpi('Vencido em estoque', k.vencido_valor, brl, lotesTxt(k.vencido_lotes), baseSnap, 'r')}
-      ${kpi('Valor em risco (até 90 dias)', k.valor_risco, brl, '', baseSnap)}
+      ${kpi('Valor em risco (faixas da loja)', k.valor_risco, brl, '', baseSnap)}
       ${kpi('Rondas feitas (dias)', k.rondas, n => `${n} de ${b.rondas.meta}`, '', 'sem. anterior')}
       ${kpi('Divergência da ronda', k.divergencia, n => num(n) + '%', k.divergencia.atual === null ? ' <small>sem rondas</small>' : ' <small>corrigidos ou não achei</small>', 'sem. anterior')}
     </div>
@@ -59,4 +64,6 @@
     ${pend.total ? `<div class="pend">${pend.itens.map(g => `<span><span class="cx"></span> <b>${esc(g.nome)}</b> <span class="venc">${g.nunca ? 'nunca contada' : g.dias_sem_ronda + ' d'}</span></span>`).join('')}</div>${pend.total > pend.itens.length ? `<p class="nota">+ ${pend.total - pend.itens.length} gôndolas além destas.</p>` : ''}` : '<p class="vazio">Todas as gôndolas com estoque tiveram ronda recente.</p>'}
     <footer><span>Visto do gerente: ______________________ &nbsp; Data: ____/____/______</span><span>Gerado em ${new Date().toLocaleString('pt-BR')}</span></footer>`;
   document.title = 'Briefing semanal ' + dt(b.hoje).replace(/\//g, '-') + ' · ' + nomeLoja();
+  imprime.disabled = false;
+  ajuda.textContent = 'Prévia A4. Na janela de impressão, escolha as páginas ou salvar em PDF.';
 })();

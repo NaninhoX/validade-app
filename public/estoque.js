@@ -12,6 +12,14 @@ const EstGrp = (() => {
     : `<button class="preco-b" data-g="preco" title="Clique para editar o preço" aria-label="Editar preço, hoje ${esc(brl(g.preco))}">${brl(g.preco)}</button>`);
   const confirma = g => (velho(g) ? `<button class="icon subtle sm" data-g="conf" title="Confirmar que o preço está correto" aria-label="Confirmar preço">${ico('check')}</button>` : '');
 
+  // no celular a validade fica na própria linha, contada a partir de hoje
+  const vence = g => {
+    const sel = `<i class="dot" style="--c:${esc(g.cor)}"></i><b>${esc(g.status)}</b>`;
+    if (!g.validade_min) return `<span class="eg-vm">${sel} · sem validade</span>`;
+    const d = g.dias_min, n = Math.abs(d), quando = d === 0 ? 'hoje' : `${d < 0 ? 'há' : 'em'} ${n} ${n === 1 ? 'dia' : 'dias'}`;
+    const [a, m, dia] = g.validade_min.split('-');
+    return `<span class="eg-vm${d <= 0 ? ' foi' : ''}">${sel} ${quando} · ${dia}/${m}/${a.slice(2)}</span>`;
+  };
   const linhaL = l => `<div class="eg-l">
     <span class="eg-ck"><input type="checkbox" class="ck-l" data-id="${l.id}" aria-label="Selecionar o lote ${esc(l.lote)}"${G.sel.has(l.id) ? ' checked' : ''}></span>
     <span class="eg-ls">${pill(l.status, l.cor)}</span>
@@ -29,8 +37,9 @@ const EstGrp = (() => {
     <summary class="eg-r">
       <span class="eg-ck"><input type="checkbox" class="ck-p" data-ean="${esc(g.ean)}" aria-label="Selecionar todos os lotes de ${esc(g.nome || g.ean)}"></span>
       <span class="eg-chev">${ico('chevron')}</span>
-      <span class="eg-p"><span class="pname" title="${esc(g.nome || '')}">${esc(g.nome || '(sem cadastro)')}</span><span class="xs muted">${esc(g.ean)}${g.marca ? ' · ' + esc(g.marca) : ''} · ${g.lotes.length} lote${g.lotes.length > 1 ? 's' : ''}</span></span>
+      <span class="eg-p"><span class="pname" title="${esc(g.nome || '')}">${esc(g.nome || '(sem cadastro)')}</span><span class="xs muted">${esc(g.ean)}${g.marca ? ' · ' + esc(g.marca) : ''}${g.categoria ? ' · ' + esc(g.categoria) : ''} · ${g.lotes.length} lote${g.lotes.length > 1 ? 's' : ''}</span></span>
       <span class="eg-st">${pill(g.status, g.cor)}</span>
+      ${vence(g)}
       <span class="num eg-q">${int(g.qtd)}</span>
       <span class="nowrap c-venc">${brData(g.validade_min)}</span>
       <span class="num c-dias">${g.dias_min}</span>
@@ -44,6 +53,9 @@ const EstGrp = (() => {
   const achaEl = g => $(`details[data-ean="${CSS.escape(g.ean)}"]`);
   const renderUm = g => { const el = achaEl(g); if (el) { el.outerHTML = linhaG(g); marcaSel(); } };
 
+  const vazio = () => (['q', 'status', 'gondola', 'marca', 'sempreco', 'por', 'desde'].some(k => E[k])
+    ? '<div class="muted" style="padding:32px;text-align:center">Nenhum produto com esses filtros.</div>'
+    : '<div style="padding:32px 16px;text-align:center"><b>O estoque ainda está vazio</b><p class="muted small" style="margin:6px 0 14px">Dê entrada no primeiro produto pelo Coletor. A conferência de recebimento só registra o que chegou e não muda o estoque.</p><a class="btn primary" href="#/coletor">Dar entrada no Coletor</a></div>');
   async function carrega(reset, limite = 50) {
     if (reset) G.seq = (G.seq || 0) + 1;
     const meu = G.seq || 0;
@@ -57,7 +69,7 @@ const EstGrp = (() => {
     G.total = r.total; G.totalLotes = r.total_lotes;
     if (reset && E.q && r.total <= 2) r.itens.forEach(g => G.abertos.add(g.ean));        // busca bem específica: já abre os lotes
     G.grupos.push(...r.itens);
-    $('#egBody').insertAdjacentHTML('beforeend', r.itens.map(linhaG).join('') || (reset ? '<div class="muted" style="padding:32px;text-align:center">Nenhum produto com esses filtros.</div>' : ''));
+    $('#egBody').insertAdjacentHTML('beforeend', r.itens.map(linhaG).join('') || (reset ? vazio() : ''));
     G.offset += r.itens.length;
     $('#estInfoG').textContent = `${int(Math.min(G.offset, G.total))} de ${int(G.total)} produtos · ${int(G.totalLotes)} lotes`;
     $('#maisG').hidden = G.offset >= G.total;
@@ -104,11 +116,11 @@ const EstGrp = (() => {
   }
   async function moveLote() {
     const ls = lotesSel(); if (!ls.length) return;
-    const d = await dialogo({ titulo: `Mover ${ls.length} ${ls.length === 1 ? 'lote' : 'lotes'}`, sub: 'Todo o saldo de cada lote vai para o endereço informado', ok: 'Mover',
-      campos: [{ id: 'dest', label: 'Endereço de destino (gôndola-lado-prateleira)', dica: v => (parseEndereco(v).valido ? descEndereco(v) : v ? 'Use o padrão 1-B-3 (lado A ou B, prateleira 1–5) ou 1-F / 1-C para pontas' : '') }] });
+    const d = await dialogo({ titulo: `Mover ${ls.length} ${ls.length === 1 ? 'lote' : 'lotes'}`, sub: 'Todo o saldo de cada lote vai para o endereço informado. Confira o destino no mapa da sua loja.', ok: 'Mover',
+      campos: [{ id: 'dest', label: 'Endereço de destino', dica: v => (parseEndereco(v).valido ? descEndereco(v) : v ? 'Use o código da etiqueta ou do mapa: gôndola, lado e módulo (ex.: 1-A-1). Pontas e pallets seguem a estrutura da loja.' : 'Consulte o mapa e escolha um endereço que exista na sua loja.') }] });
     if (!d) return;
     const dest = d.dest.trim().toUpperCase();
-    if (!parseEndereco(dest).valido) { toast('Endereço fora do padrão (ex.: 3-B-2)', 'bad', 3500); return; }
+    if (!parseEndereco(dest).valido) { toast('Código de endereço inválido. Confira a etiqueta ou o mapa da loja.', 'bad', 3500); return; }
     const mover = ls.filter(l => l.endereco !== dest);
     if (!mover.length) { toast('Os lotes selecionados já estão nesse endereço', 'bad', 3500); return; }
     if (!confirm(`Mover ${mover.length} ${mover.length === 1 ? 'lote' : 'lotes'} para ${dest}?`)) return;
@@ -116,6 +128,7 @@ const EstGrp = (() => {
   }
   function exportaCsv() {
     const ls = lotesSel(); if (!ls.length) return;
+    if (window.SFApp) return toast('Para salvar o arquivo, abra esta tela no computador da loja.', '', 6000);   // no app, o download não salva arquivo
     const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, num = v => (v === null || v === undefined ? '' : String(v).replace('.', ','));
     const cab = ['Produto', 'EAN', 'Lote', 'Qtd', 'Validade', 'Dias', 'Status', 'Endereço', 'Preço', 'Valor', 'Colocado por', 'Colocado em'];
     const lin = ls.map(l => [l.nome || '', l.ean, l.lote, l.qtd, l.validade_efetiva || l.validade, l.dias, l.status, l.endereco, num(l.preco), num(l.valor), l.colocado_por || '', l.colocado_em || ''].map(q).join(';'));
@@ -171,13 +184,13 @@ const EstGrp = (() => {
     return m;
   }
   function menuProduto(g, btn) {
-    menuFlutuante(btn, `${g.nome ? '' : `<button class="menu-item" data-m="cadastra">${ico('plus')} Cadastrar ou vincular…</button>`}<button class="menu-item" data-m="cad">${ico('edit')} Editar nome e marca</button><button class="menu-item" data-m="hist">${ico('clock')} Histórico de preços</button>`, async acao => {
+    menuFlutuante(btn, `${g.nome ? '' : `<button class="menu-item" data-m="cadastra">${ico('plus')} Cadastrar ou vincular…</button>`}<button class="menu-item" data-m="cad">${ico('edit')} Editar nome, marca e categoria</button><button class="menu-item" data-m="hist">${ico('clock')} Histórico de preços</button>`, async acao => {
       if (acao === 'cadastra') return cadastra(g);
       if (acao === 'cad') {
-        const d = await dialogo({ titulo: 'Cadastro do produto', sub: g.ean, campos: [{ id: 'nome', label: 'Nome', valor: g.nome || '' }, { id: 'marca', label: 'Marca', valor: g.marca || '' }], ok: 'Salvar' });
+        const d = await dialogo({ titulo: 'Cadastro do produto', sub: g.ean + ' · A categoria liga o produto às regras de desconto configuradas na loja. Deixe vazio se não houver categoria.', campos: [{ id: 'nome', label: 'Nome', valor: g.nome || '' }, { id: 'marca', label: 'Marca', valor: g.marca || '' }, { id: 'categoria', label: 'Categoria para descontos', valor: g.categoria || '' }], ok: 'Salvar' });
         if (!d) return;
         if (!d.nome.trim()) return toast('Informe o nome do produto', 'bad');
-        try { await api('/api/produtos', { method: 'POST', body: { ean: g.ean, nome: d.nome.trim(), marca: d.marca.trim() || undefined } }); g.nome = d.nome.trim(); if (d.marca.trim()) g.marca = d.marca.trim(); renderUm(g); toast('Cadastro salvo', 'ok'); }
+        try { await api('/api/produtos', { method: 'POST', body: { ean: g.ean, nome: d.nome.trim(), marca: d.marca.trim() || undefined, categoria: d.categoria.trim(), limpar_categoria: !d.categoria.trim() } }); carregaResumo(); await recarrega(); toast('Cadastro salvo', 'ok'); }
         catch (e) { toast(e.message, 'bad', 5000); }
       } else {
         let h = [];
@@ -195,7 +208,7 @@ const EstGrp = (() => {
     const r = await CadProduto.abre({ ean: g.ean, aviso: 'está no estoque sem cadastro' });
     if (!r) return;
     try {
-      if (r.tipo === 'novo') { await api('/api/produtos', { method: 'POST', body: { ean: g.ean, nome: r.nome, marca: r.marca, preco: r.preco, confirmar: r.preco !== undefined } }); toast('Produto cadastrado', 'ok', 2500); }
+      if (r.tipo === 'novo') { await api('/api/produtos', { method: 'POST', body: { ean: g.ean, nome: r.nome, marca: r.marca, categoria: r.categoria, preco: r.preco, confirmar: r.preco !== undefined } }); toast('Produto cadastrado', 'ok', 2500); }
       else { await api('/api/produtos/vincular', { method: 'POST', body: { de: g.ean, para: r.para, alias: r.tipo === 'mesmo' } }); toast('Lotes passados para ' + (r.nome || '').slice(0, 40), 'ok', 3500); }
       carregaResumo(); recarrega();
     } catch (e) { toast(e.message, 'bad', 5000); }

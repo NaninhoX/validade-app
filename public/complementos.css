@@ -31,3 +31,9 @@ html .brand .logo, html .box .logo { background: var(--brand); box-shadow: none;
 
 /* ---------- login: mesmo fundo de hoje, sem a mancha vermelha que era cor de loja ---------- */
 html body:has(> main.box) { background: radial-gradient(900px 500px at 15% 10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%), var(--bg); }
+
+/* ---------- toque: missões do dia (44 x 44 px; a caixa cresce de verdade, então um alvo não invade o outro) ---------- */
+@media (pointer: coarse) {
+  .sf-missoes :is(a, button, select) { min-width: var(--toque, 44px); min-height: var(--toque, 44px); }
+  .sf-missoes a { display: inline-flex; align-items: center; justify-content: center; }
+}

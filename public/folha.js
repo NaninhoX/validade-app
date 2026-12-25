@@ -63,7 +63,11 @@ const Folha = (() => {
       <ol class="small folha-dicas"><li>Folha inteira na foto, de frente e bem iluminada.</li><li>Nada é lançado sozinho: você confere as linhas duvidosas.</li></ol>
       <div class="field"><label class="f" for="folhaEnd">Endereço para todos os lotes (opcional)</label>
         <input id="folhaEnd" autocomplete="off" autocapitalize="characters" placeholder="ex.: 1-B-3 (vazio = sem endereço)" value="${esc(st.endereco)}"></div>
-      <label class="btn primary folha-foto" for="folhaArq">${ico('camera')} Tirar foto ou escolher da galeria</label>
+      <div style="display:grid;gap:10px">
+        <label class="btn primary folha-foto" for="folhaCam">${ico('camera')} Tirar foto</label>
+        <label class="btn folha-foto" for="folhaArq">Escolher da galeria</label>
+      </div>
+      <input type="file" id="folhaCam" accept="image/*" capture="environment" hidden>
       <input type="file" id="folhaArq" accept="image/*" hidden>
     </div>`;
   }
@@ -145,7 +149,7 @@ const Folha = (() => {
   }
   function onChange(e) {
     const t = e.target;
-    if (t.id === 'folhaArq' && t.files[0]) aoEscolherFoto(t.files[0]);
+    if ((t.id === 'folhaCam' || t.id === 'folhaArq') && t.files[0]) aoEscolherFoto(t.files[0]);
     else if (t.dataset.incluir !== undefined) { st.linhas[+t.dataset.incluir].incluir = t.checked; desenha(); }
   }
   function onInput(e) {

@@ -199,8 +199,8 @@ test('login: PIN com hash, bloqueio após 5 erros e papéis', async () => {
   await assert.rejects(A.login(db, 'ANA', '000000'), /bloqueado/);
   await assert.rejects(A.login(db, 'ANA', '123456'), /Muitas tentativas/);      // bloqueada mesmo com o PIN certo
   await assert.rejects(A.login(db, 'NINGUEM', '123456'), /não encontrado/);
-  await A.salvarUsuario(db, { nome: 'Dânyllo', pin: '654321', papel: 'operador' });
-  assert.equal((await A.login(db, 'danyllo', '654 321')).nome, 'DÂNYLLO');          // sem acento e com espaço no PIN
+  await A.salvarUsuario(db, { nome: 'Ândrio', pin: '654321', papel: 'operador' });
+  assert.equal((await A.login(db, 'andrio', '654 321')).nome, 'ÂNDRIO');          // sem acento e com espaço no PIN
   await A.salvarUsuario(db, { nome: 'SEMPIN' });
   await assert.rejects(A.login(db, 'sempin', '123456'), /ainda não tem PIN/);
   await assert.rejects(A.salvarUsuario(db, { nome: 'ANA', papel: 'operador' }), /pelo menos um administrador/);

@@ -157,3 +157,21 @@ test('auditoria na tela: recontar só o lote que mudou, mantendo o que já foi d
   campos[y.id].value = '4'; await toca({ id: 'audFim' });
   assert.deepEqual([await saldos(), await gravou()], [[9, 4], 2]);
 });
+
+test('auditoria: venda no mesmo milissegundo também exige recontagem', async () => {
+  const ts = new Date(Date.now() - 60000).toISOString();
+  const { lote } = await S.leitura(db, { ...L, tipo: 'RECEBIMENTO', operador: 'ANA', qtd: 5, ts });
+  const lista = await abre();
+  await S.leitura(db, { lote_id: lote.id, tipo: 'BAIXA', motivo: 'Venda', operador: 'BIA', qtd: 1, ts });
+  await assert.rejects(conclui(lista, { [lote.id]: 5 }), e => e.status === 409 && e.dados.mudaram[0] === lote.id);
+  assert.deepEqual([await saldos(), await gravou()], [[4], 0]);
+});
+
+test('auditoria: dois extras do mesmo lote recusam a lista inteira', async () => {
+  await recebe('L1', 5);
+  const lista = await abre();
+  await assert.rejects(conclui(lista, { 1: 4 }, [
+    { ...L, lote: 'L2', qtd: 2 }, { ...L, lote: 'l2', qtd: 3 },
+  ]), { status: 400 });
+  assert.deepEqual([await saldos(), await gravou()], [[5], 0]);
+});

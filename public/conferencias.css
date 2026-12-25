@@ -4,7 +4,7 @@
 .cf-cont { font-size: 20px; color: var(--ink-2); }
 .cf-cont b { font: 700 28px var(--font-display); letter-spacing: -.02em; color: var(--ink); }
 .cf-acoes { display: flex; gap: 8px; flex-wrap: wrap; }
-.cf-acoes .primary, .cf-acoes .btn { min-height: 44px; }
+.cf-acoes .primary, .cf-acoes .btn { min-height: var(--toque, 44px); }
 .cf-prod { border: 1px solid var(--line); background: var(--accent-soft); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; }
 .cf-prod-n { font: 700 20px/1.2 var(--font-display); overflow-wrap: anywhere; }
 .cf-lista-h { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 2px 8px; }
@@ -18,8 +18,8 @@
 .cf-qtd.ro { display: grid; place-items: center; cursor: default; }
 .cf-item .icon { width: 44px; height: 44px; }
 .cf-barra { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.cf-barra select, .cf-barra input { width: auto; min-height: 44px; flex: 1 1 150px; }
-.cf-barra .primary { min-height: 44px; flex: 0 0 auto; }
+.cf-barra select, .cf-barra input { width: auto; min-height: var(--toque, 44px); flex: 1 1 150px; }
+.cf-barra .primary { min-height: var(--toque, 44px); flex: 0 0 auto; }
 .cf-tipos { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .cf-tipo { display: grid; gap: 4px; align-content: start; justify-items: start; text-align: left; white-space: normal; height: auto; min-height: 88px; padding: 14px; border-radius: 14px; }
 .cf-tipo b { font-size: 17px; }
@@ -31,3 +31,9 @@
 
 .cf-bipa { display: grid; gap: 4px; }
 .cf-bipa input { width: 100%; }
+.cf-end-ajuda, .cf-end-estado { margin: 6px 0 0; overflow-wrap: anywhere; }
+.cf-end-estado:empty { display: none; }
+.cf-end-estado button { min-height: var(--toque, 44px); margin: 8px 8px 0 0; }
+.cf-end-estado.bad { color: var(--bad); }
+#cfEnd[aria-invalid="true"] { border-color: var(--bad); }
+#cfEnd:focus-visible, #cfCamEnd:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }

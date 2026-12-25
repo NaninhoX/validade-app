@@ -251,3 +251,34 @@ caso('conexão derrubada no meio de aplicar 600 lotes: nada fica pela metade; co
   console.log(`# 600 lotes com 20 ms por comando: aplicar ${ta} ms, estornar ${te} ms`);
   assert.ok(ta < 10000 && te < 10000, `${ta} e ${te} ms`);
 });
+
+caso('duas pessoas corrigindo a mesma origem para destinos diferentes', () => rodadas(async (i, ordem) => {
+  const endereco = '3-A-1', origem = await recebe(endereco, 5);
+  async function prepara(db, operador, lote) {
+    const c = await C.abrir(db, { tipo: 'VALIDADE', operador, endereco });
+    const envia = extra => C.adicionarItem(db, c.id, { ...L, lote, qtd: 5, client_id: 'corr-' + lote, ...extra }, operador);
+    await assert.rejects(envia({}), e => e.status === 409 && e.dados.candidatos[0].id === origem.id);
+    return () => envia({ modo: 'corrigir', lote_id: origem.id });
+  }
+  const ana = await prepara(a, 'ANA', 'B'), bia = await prepara(b, 'BIA', 'C');
+  const res = await disputa('correção', ...await ordem(ana, bia));
+  assert.equal(await total(), 5);
+  assert.ok(res.includes(409) && res.includes('ok'));
+  return res;
+}));
+
+caso('duas origens com o mesmo destino ainda ausente preservam o total', () => rodadas(async (i, ordem) => {
+  const endereco = '3-A-1';
+  const x = await recebe(endereco, 5), y = await recebe(endereco, 7, { lote: 'C' });
+  async function prepara(db, operador, origem) {
+    const c = await C.abrir(db, { tipo: 'VALIDADE', operador, endereco });
+    const envia = extra => C.adicionarItem(db, c.id, { ...L, lote: 'B', qtd: origem.qtd, client_id: 'dest-' + operador, ...extra }, operador);
+    await assert.rejects(envia({}), { status: 409 });
+    return () => envia({ modo: 'corrigir', lote_id: origem.id });
+  }
+  const ana = await prepara(a, 'ANA', x), bia = await prepara(b, 'BIA', y);
+  const res = await disputa('mesmo destino', ...await ordem(ana, bia));
+  assert.equal(await total(), 12);
+  assert.ok(res.includes(409) && res.includes('ok'));
+  return res;
+}));

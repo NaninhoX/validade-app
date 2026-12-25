@@ -4,6 +4,8 @@
 .csub { display: flex; gap: 8px; margin-bottom: 14px; }
 .csub .seg { flex: 1; }
 .csub .seg button { flex: 1; min-height: 36px; }
+#m-entrada > .seg { width: 100%; margin-bottom: 16px; }
+#m-entrada > .seg button { flex: 1; min-height: 40px; }
 .f-wrap { margin-bottom: 14px; }
 .f-wrap .in { display: flex; gap: 8px; }
 .f-wrap input, .f-wrap select { min-height: 54px; font-size: 20px; border-radius: 14px; min-width: 0; }
@@ -12,7 +14,7 @@
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .chip { min-height: 40px; padding: 0 14px; border-radius: 999px; font-size: 15px; font-weight: 600; }
 .chip[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-.chip.sq { min-width: 44px; padding: 0; }
+.chip.sq { min-width: var(--toque, 44px); padding: 0; }
 .prev { font-size: 14px; min-height: 22px; margin: -6px 0 12px; }
 .prod { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; animation: rise .35s var(--ease) both; box-shadow: var(--shadow-1); overflow-wrap: anywhere; }
 .prod b { display: block; line-height: 1.3; }
@@ -26,7 +28,7 @@
 /* endereço com muitos itens: o aparelho só desenha os que estão na tela */
 #rLista.longa .citem { content-visibility: auto; contain-intrinsic-size: auto 210px; animation: none; box-shadow: none; }
 .citem .acts { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
-.citem .acts button { flex: 1 1 120px; min-height: 46px; border-radius: 12px; white-space: normal; }
+.citem .acts button { flex: 1 1 120px; min-height: calc(var(--toque, 44px) + 2px); border-radius: 12px; white-space: normal; }
 .aviso { display: flex; gap: 10px; background: color-mix(in srgb, var(--warn) 15%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; font-size: 14px; animation: rise .3s var(--ease) both; overflow-wrap: anywhere; }
 .undo { position: fixed; z-index: 35; left: 12px; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom)); padding: 10px 12px 10px 16px; background: var(--ink); color: var(--bg); border-radius: 16px; display: flex; gap: 10px; align-items: center; box-shadow: var(--shadow-2); animation: toastin2 .35s var(--ease); max-width: 536px; margin: 0 auto; }
 .undo span { flex: 1; font-size: 13.5px; min-width: 0; overflow-wrap: anywhere; }
@@ -39,9 +41,12 @@
 .cwrap { max-width: 560px; margin: 0 auto; }
 
 /* leitor de câmera */
-.scan-ov { position: fixed; inset: 0; z-index: 100; background: #000; animation: fade .25s; display: grid; }
+.scan-ov { position: fixed; inset: 0; z-index: 100; background: #1b1b1b; animation: fade .25s; display: grid; }
 .scan-ov.out { opacity: 0; transition: opacity .2s; }
-.scan-ov video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scan-ov video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
+.scan-ov.pronta video { opacity: 1; }
+.scan-ov:not(.pronta) .scan-line { visibility: hidden; }
+.scan-top, .scan-bot { z-index: 1; }   /* a sombra da moldura escurece a imagem, não o título e os botões */
 .scan-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: calc(14px + env(safe-area-inset-top)) 16px 16px; color: #fff; background: linear-gradient(#000a, transparent); }
 .scan-top button, .scan-bot button { color: #fff; background: rgba(255, 255, 255, .16); border-color: transparent; backdrop-filter: blur(10px); }
 .scan-bot { position: absolute; bottom: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); color: #fff; background: linear-gradient(transparent, #000b); }
@@ -94,7 +99,7 @@
 /* câmera contínua das conferências */
 .scan-ov.continuo .scan-bot { bottom: auto; top: calc(58px + env(safe-area-inset-top)); padding: 4px 16px; }
 .scan-ov.continuo .scan-frame { top: 34%; }
-.gav { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; color: #fff; background: rgba(7, 17, 31, .95); backdrop-filter: blur(12px); border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); max-height: 74vh; display: flex; flex-direction: column; box-shadow: 0 -8px 30px rgba(0, 0, 0, .45); }
+.gav { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; color: #fff; background: rgba(27, 27, 27, .95); backdrop-filter: blur(12px); border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); max-height: 74vh; display: flex; flex-direction: column; box-shadow: 0 -8px 30px rgba(0, 0, 0, .45); }
 .gav::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; border-radius: 18px 0 0 0; background: transparent; }
 .gav.ok::before { background: #4ade80; } .gav.mais::before { background: #fb7185; } .gav.menos::before { background: #fbbf24; }
 .gav-bar { display: flex; align-items: center; gap: 4px; padding: 2px 8px 2px 4px; flex: none; }
@@ -104,10 +109,10 @@
 .gav-seta { display: inline-flex; transition: transform .2s; } .gav.aberta .gav-seta { transform: rotate(180deg); }
 .gav-des { min-width: 48px; min-height: 48px; border-radius: 12px; background: rgba(255, 255, 255, .14) !important; color: #fff !important; border: 0 !important; }
 .gav-des:disabled { opacity: .35; }
-.gav.flash .gav-bar { animation: gavflash .45s; } @keyframes gavflash { from { background: rgba(90, 155, 240, .45); } to { background: transparent; } }
+.gav.flash .gav-bar { animation: gavflash .45s; } @keyframes gavflash { from { background: rgba(255, 255, 255, .28); } to { background: transparent; } }
 .gav-corpo { overflow: auto; padding: 0 16px 12px; min-height: 0; }
-.gav-op { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; } .gav-op .seg { flex: 1; } .gav-op .seg button { min-height: 44px; flex: 1; color: #fff; }
-.gav-mais { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; font-size: 13px; opacity: .95; flex-wrap: wrap; } .gav-mais button { min-height: 44px; min-width: 52px; background: rgba(255, 255, 255, .14); color: #fff; border: 0; font-weight: 700; }
+.gav-op { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; } .gav-op .seg { flex: 1; } .gav-op .seg button { min-height: var(--toque, 44px); flex: 1; color: #fff; }
+.gav-mais { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; font-size: 13px; opacity: .95; flex-wrap: wrap; } .gav-mais button { min-height: var(--toque, 44px); min-width: 52px; background: rgba(255, 255, 255, .14); color: #fff; border: 0; font-weight: 700; }
 .gav-lista .gi { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; width: 100%; text-align: left; min-height: 52px; padding: 8px 10px 8px 12px; margin-bottom: 6px; background: rgba(255, 255, 255, .07); color: #fff; border: 0; border-left: 4px solid transparent; border-radius: 10px; }
 .gav-lista .gi.ok { border-left-color: #4ade80; } .gav-lista .gi.mais { border-left-color: #fb7185; } .gav-lista .gi.menos { border-left-color: #fbbf24; }
 .gav-lista .gi b { display: block; font-size: 14px; font-weight: 600; } .gav-lista .gi small { display: block; opacity: .7; font-size: 12px; } .gav-lista .gi em { font-style: normal; font-weight: 700; font-size: 20px; }
@@ -122,14 +127,53 @@
 
 .off-prep { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; }
 
-/* endereço: o campo vem primeiro; a grade de gôndolas recolhe no celular (no computador fica aberta, acima do campo, como antes) */
-.end-box { display: flex; flex-direction: column; gap: 10px; }
-.end-lista summary { cursor: pointer; padding: 12px 0; min-height: 44px; font-weight: 600; font-size: 14px; color: var(--accent); }
-@media (min-width: 901px) { .end-lista { order: -1; } .end-lista[open] summary { display: none; } }
+/* Endereço: campo, instrução e planta na mesma ordem visual e de teclado. */
+.end-box, #endChips { display: grid; gap: 10px; min-width: 0; }
+.end-lista summary, .coletor-ajuda summary { box-sizing: border-box; cursor: pointer; padding: 12px 0; min-height: var(--toque, 44px); font-weight: 600; font-size: 14px; color: var(--accent); }
+.end-estado { min-height: 18px; overflow-wrap: anywhere; }
+.end-opcoes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.end-opcoes > span { flex: 0 0 54px; }
+.end-opcoes .chip.sq { min-height: var(--toque, 44px); min-width: var(--toque, 44px); height: auto; padding: 4px 8px; }
+.coletor-ajuda summary span { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 1px solid currentColor; border-radius: 50%; margin-right: 5px; }
+.coletor-ajuda p { margin: 0 0 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 14px; line-height: 1.45; }
+.cwrap :is(.end-box, .coletor-ajuda, .off-prep) :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.off-prep [aria-disabled=true] { opacity: .65; cursor: wait; }
+@media (max-width: 420px) { .end-opcoes > span { flex-basis: 100%; } }
 
 .scan-ov.lendo .scan-frame i { border-color: #4ade80; transition: border-color .15s; }
 .gav-aviso { margin: 4px 0 0; font-size: 14px; opacity: .9; }
 
 /* sugestões de produto na câmera contínua */
 .gav-sug { display: grid; gap: 6px; margin-top: 10px; } .gav-sug small { opacity: .8; font-size: 13px; }
-.gav-sug button { min-height: 46px; font-size: 15px; text-align: left; color: #fff; background: rgba(255, 255, 255, .14); border: 0; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gav-sug button { min-height: calc(var(--toque, 44px) + 2px); font-size: 15px; text-align: left; color: #fff; background: rgba(255, 255, 255, .14); border: 0; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Toque: alvos de 44 px. Este arquivo vem depois do app.css, então repete aqui o que as regras acima anulam.
+   As margens menores devolvem a altura ganha, para o Salvar não descer. */
+@media (pointer: coarse) {
+  .cmodes button, .csub .seg button, #m-entrada > .seg button, .chip, .lotechip, .undo button, .citem button.sm, .rej button { min-height: var(--toque, 44px); }
+  .chips .chip { min-width: var(--toque, 44px); }
+  .rej button { margin: 4px 4px 0 0; }
+  .rej button::after, .citem button.sm::after { content: none; }   /* a caixa já tem 44 px; a área extra invadiria o botão vizinho */
+  .cmodes, #m-entrada > .seg { margin-bottom: 12px; }
+  .prod { padding-block: 8px; margin-bottom: 10px; }
+  .prod .chips { margin-top: 6px; }
+}
+.rej-i { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; } .rej-i span { flex: 1 1 100%; }
+
+/* Entrada enxuta (SF-051): lote e validade lado a lado, e o Salvar sempre à vista no celular */
+.par { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.val-pe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; margin: -6px 0 12px; }
+.val-pe #valIlegivel { margin: 0 !important; }
+@media (max-width: 900px) {
+  .f-wrap input, .f-wrap select, .f-wrap .cam { min-height: 50px; }
+  .f-wrap .cam { width: 50px; }
+  .f-wrap input { font-size: 18px; scroll-margin-block: 90px 170px; }
+  .end-box { grid-template-columns: auto 1fr; gap: 4px 18px; }
+  .end-box > :not(details), .end-box > details[open] { grid-column: 1 / -1; }
+  .end-lista summary, .coletor-ajuda summary { padding-block: 10px; font-size: 13.5px; }
+  #salvar { position: sticky; z-index: 5; bottom: calc(80px + env(safe-area-inset-bottom)); min-height: 54px; margin-bottom: 12px; box-shadow: 0 0 0 8px var(--bg); }
+  .coletor-ajuda summary span { display: none; }
+  .prev:empty { min-height: 0; margin: 0; }
+  .end-lista summary, .coletor-ajuda summary { white-space: nowrap; }
+  html.teclado #salvar { bottom: 10px; }
+}

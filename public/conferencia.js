@@ -4,7 +4,19 @@
   const dt = ts => new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const hr = ts => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const dur = m => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`);
-  $('#imprime').addEventListener('click', () => window.print());
+  // no app, window.print não faz nada e o download não salva arquivo: avisa dentro da barra, que não sai no papel
+  let aviso = null;
+  const soNoComputador = texto => {
+    if (!aviso) {
+      aviso = document.createElement('p');
+      aviso.setAttribute('role', 'status');
+      aviso.style.cssText = 'flex-basis:100%;margin:0;text-align:center';
+      document.querySelector('.barra').appendChild(aviso);
+    }
+    aviso.textContent = texto;
+  };
+  $('#imprime').addEventListener('click', () => (window.SFApp ? soNoComputador('Para imprimir, abra esta tela no computador da loja.') : window.print()));
+  $('#csv').addEventListener('click', e => { if (window.SFApp) { e.preventDefault(); soNoComputador('Para salvar o arquivo, abra esta tela no computador da loja.'); } });
   $('#csv').href = '/api/conferencias/' + encodeURIComponent(id || '') + '.csv';
   $('#csv').setAttribute('download', '');
   if (!id) { $('#folha').innerHTML = '<p class="erro">Conferência não informada.</p>'; return; }

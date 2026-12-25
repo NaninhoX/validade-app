@@ -410,16 +410,32 @@ const Mapa3D = (() => {
     return [(x / w * .5 + .5) * S.cv.clientWidth, (1 - (y / w * .5 + .5)) * S.cv.clientHeight, w];
   }
 
+  // tamanho de cada rótulo completo e curto, medido uma vez por montagem (medir a cada quadro travaria o giro)
+  function tamanhos() {
+    if (S.rtam?.every(t => t.w)) return S.rtam;
+    for (const el of S.rg) { el.style.display = ''; el.classList.remove('longe'); }
+    S.rtam = S.rg.map(el => ({ w: el.offsetWidth, h: el.offsetHeight }));
+    for (const el of S.rg) el.classList.add('longe');
+    S.rg.forEach((el, i) => { S.rtam[i].cw = el.offsetWidth; S.rtam[i].ch = el.offsetHeight; });
+    return S.rtam;
+  }
+
   // rótulos em HTML por cima do desenho: gôndolas (sempre) e, de perto ou andando, a frente de cada módulo
   function rotulos() {
     const sc = S.cena, W = S.cv.clientWidth, H = S.cv.clientHeight, olho = S.pose.olho, e = sc.e;
     const dentro = t => t && t[0] > -60 && t[0] < W + 60 && t[1] > -30 && t[1] < H + 30;
+    const tam = tamanhos(), vis = [];
     sc.gondolas.forEach((g, i) => {
-      const el = S.rg[i], t = tela([g.cx, g.topo + 14 * e, g.cy]);
-      const dist = Math.hypot(g.cx - olho[0], g.cy - olho[2]);
-      if (!dentro(t) || (S.modo === 'andar' && dist > 1500 * e)) { el.style.display = 'none'; return; }
-      el.style.display = ''; el.style.transform = `translate(${t[0].toFixed(1)}px, ${t[1].toFixed(1)}px) translate(-50%, -100%)`;
-      el.classList.toggle('longe', t[2] > Math.hypot(sc.largura, sc.altura) * 1.15);
+      const t = tela([g.cx, g.topo + 14 * e, g.cy]), dist = Math.hypot(g.cx - olho[0], g.cy - olho[2]);
+      if (!dentro(t) || (S.modo === 'andar' && dist > 1500 * e)) { S.rg[i].style.display = 'none'; return; }
+      const longe = t[2] > Math.hypot(sc.largura, sc.altura) * 1.15, { w, h, cw, ch } = tam[i];
+      vis.push({ i, longe, x: t[0], y: t[1], w: longe ? cw : w, h: longe ? ch : h, cw, ch, peso: g.sel ? 2 : g.tag ? 1 : 0, dist });
+    });
+    Geom.arrumaRotulos(vis).forEach((r, k) => {
+      const v = vis[k], el = S.rg[v.i];
+      el.style.display = ''; el.style.zIndex = r.z;
+      el.style.transform = `translate(${v.x.toFixed(1)}px, ${(v.y - r.dy).toFixed(1)}px) translate(-50%, -100%)`;
+      el.classList.toggle('longe', v.longe || r.curto);
     });
     (sc.rota || []).forEach((p, i) => { const el = S.rr[i], t = el && tela([p.x, 12 * e, p.z]); if (!el) return; if (!dentro(t)) { el.style.display = 'none'; return; } el.style.display = ''; el.style.transform = `translate(${t[0].toFixed(1)}px, ${t[1].toFixed(1)}px) translate(-50%, -50%)`; el.classList.toggle('longe', t[2] > Math.hypot(sc.largura, sc.altura) * 1.1); });
   }
@@ -427,12 +443,12 @@ const Mapa3D = (() => {
   const ESC = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   function montaRotulos() {
     const sc = S.cena;
-    S.cam.innerHTML = sc.gondolas.map(g => `<div class="m3-g"><b>${ESC(g.id)}</b>${g.nome ? `<span> · ${ESC(g.nome)}</span>` : ''}${g.tag ? `<i>${g.tag}</i>` : ''}${g.sub ? `<small>${ESC(g.sub)}</small>` : ''}</div>`).join('')
+    S.cam.innerHTML = sc.gondolas.map(g => `<div class="m3-g${g.sel ? ' sel' : ''}"><b>${ESC(g.id)}</b>${g.nome ? `<span> · ${ESC(g.nome)}</span>` : ''}${g.tag ? `<i>${g.tag}</i>` : ''}${g.sub ? `<small>${ESC(g.sub)}</small>` : ''}</div>`).join('')
       ;
     S.cam.insertAdjacentHTML('beforeend', (sc.rota || []).map(p => `<div class="m3-rt" title="${ESC(p.end)}"><b>${p.n}</b><span>${ESC(p.end)}</span></div>`).join(''));
     S.rr = [...S.cam.querySelectorAll('.m3-rt')];
     const filhos = [...S.cam.children].filter(el => !el.classList.contains('m3-rt'));
-    S.rg = filhos.slice(0, sc.gondolas.length);
+    S.rg = filhos.slice(0, sc.gondolas.length); S.rtam = null;
     S.rm = filhos.slice(sc.gondolas.length).map(el => (el.hidden ? null : el));
   }
 

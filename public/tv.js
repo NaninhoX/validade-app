@@ -13,7 +13,7 @@
   async function busca() {
     const opc = u => api(u).catch(() => null);
     const [resumo, mapa, fila, hoje, aud] = await Promise.all([api('/api/resumo'), opc('/api/mapa?resumo=1'), opc('/api/fila?limite=8'), opc('/api/conferencias/hoje'), opc('/api/auditoria/painel?semanas=4')]);
-    return { resumo, mapa, fila: fila || [], hoje, aud };
+    return { resumo, mapa, fila, hoje, aud };
   }
 
   const kpi = (rot, val, hint, cls = '', num = null) => `<div class="tv-kpi ${cls}"><span class="tv-kl">${rot}</span><b${num === null ? '' : ` data-v="${num}"`}>${val}</b><small>${hint}</small></div>`;
@@ -24,7 +24,7 @@
     return `<div class="tv-kpis">
       ${kpi('Valor em estoque', brl(t.valor), `${int(t.itens)} itens · ${int(t.lotes)} lotes` + tt('valor_total', { descerEBom: null }), '', t.valor)}
       ${kpi('Vencido na loja', brl(venc.valor), `${int(venc.lotes)} lotes para retirar` + tt('vencido_valor', { descerEBom: true }), venc.lotes ? 'bad' : 'ok', venc.valor)}
-      ${kpi('Em risco (até 90 dias)', brl(t.valor_em_risco), 'valor que vence em breve' + tt('valor_risco', { descerEBom: true }), 'warn', t.valor_em_risco)}
+      ${kpi('Valor em risco', brl(t.valor_em_risco), 'conforme as faixas de validade da loja' + tt('valor_risco', { descerEBom: true }), 'warn', t.valor_em_risco)}
       ${kpi('Perda potencial', brl(t.perda_potencial), 'se vender com o desconto da regra', '', t.perda_potencial)}
       ${kpi('Perda potencial evitada', brl(d.resumo.evitada ? d.resumo.evitada.evitada : 0), d.resumo.evitada && d.resumo.evitada.evitada ? 'acumulado · ' + brl(d.resumo.evitada.ultimos.evitada) + ' em ' + d.resumo.evitada.ultimos.dias + ' dias' : 'sem vendas registradas', 'ok')}
     </div>`;
@@ -32,9 +32,9 @@
 
   // rosca por status, com o total de lotes no centro
   function rosca(d) {
-    const ps = d.resumo.por_status.filter(s => s.lotes > 0), tot = ps.reduce((s, x) => s + x.lotes, 0) || 1;
+    const ps = d.resumo.por_status.filter(s => s.lotes > 0), tot = ps.reduce((s, x) => s + x.lotes, 0);
     const R = 70, C = 2 * Math.PI * R; let off = 0;
-    const arcos = ps.map(s => { const len = s.lotes / tot * C, a = `<circle r="${R}" cx="90" cy="90" fill="none" stroke="${s.cor}" stroke-width="26" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)"/>`; off += len; return a; }).join('');
+    const arcos = ps.map(s => { const len = s.lotes / (tot || 1) * C, a = `<circle r="${R}" cx="90" cy="90" fill="none" stroke="${s.cor}" stroke-width="26" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)"/>`; off += len; return a; }).join('');
     return `<div class="tv-rosca"><svg viewBox="0 0 180 180" role="img" aria-label="Lotes por status">${arcos}<text x="90" y="88" text-anchor="middle" class="tv-rn">${int(tot)}</text><text x="90" y="110" text-anchor="middle" class="tv-rs">lotes</text></svg>
       <ul>${d.resumo.por_status.map(s => `<li><i style="background:${s.cor}"></i><span>${esc(s.status)}</span><b>${int(s.lotes)}</b></li>`).join('')}</ul></div>`;
   }
@@ -54,7 +54,8 @@
 
   // planta da loja com calor por gôndola (cor do pior status), proporcional ao layout salvo
   function planta(d) {
-    const L = d.mapa && d.mapa.layout; if (!L || !L.gondolas.length) return '<div class="tv-vazio">Planta ainda não desenhada.</div>';
+    if (!d.mapa) return '<div class="tv-vazio">Mapa indisponível nesta atualização.</div>';
+    const L = d.mapa.layout; if (!L || !L.gondolas.length) return '<div class="tv-vazio">Planta ainda não desenhada.</div>';
     const por = new Map(d.mapa.gondolas.map(g => [g.id, g]));
     const max = Math.max(1, ...d.mapa.gondolas.map(g => g.risco || 0));
     const pc = (v, tot) => (v / tot * 100).toFixed(3) + '%';
@@ -68,9 +69,15 @@
   }
 
   function topGondolas(d) {
-    const g = (d.mapa ? d.mapa.gondolas : []).filter(x => x.risco > 0 || x.vencidos).sort((a, b) => b.risco - a.risco).slice(0, 5), max = Math.max(1, ...g.map(x => x.risco));
-    if (!g.length) return '<div class="tv-vazio">Nenhuma gôndola em risco.</div>';
-    return g.map(x => `<div class="tv-bar"><span>Gôndola ${x.id}</span><div><i style="width:${Math.max(4, x.risco / max * 100)}%;background:${x.cor}"></i></div><b>${brlK(x.risco)}</b></div>`).join('');
+    if (!d.mapa) return '<div class="tv-vazio">Mapa indisponível nesta atualização.</div>';
+    const g = d.mapa.gondolas.filter(x => x.risco > 0 || x.vencidos).sort((a, b) => b.risco - a.risco).slice(0, 5), max = Math.max(1, ...g.map(x => x.risco));
+    if (!g.length) return '<div class="tv-vazio">Nenhum local em risco.</div>';
+    return g.map(x => {
+      const tipo = (d.mapa.areas || []).includes(x.id) ? 'Área' : 'Gôndola';
+      const nome = d.mapa.gondolas_cfg?.[x.id]?.nome;
+      const rotulo = tipo + ' ' + x.id + (nome ? ' — ' + nome : '');
+      return `<div class="tv-bar"><span title="${esc(rotulo)}">${esc(rotulo)}</span><div><i style="width:${Math.max(4, x.risco / max * 100)}%;background:${x.cor}"></i></div><b>${brlK(x.risco)}</b></div>`;
+    }).join('');
   }
 
   function marcas(d) {
@@ -79,6 +86,7 @@
   }
 
   function fazer(d) {
+    if (!d.fila) return '<div class="tv-vazio">Fila indisponível nesta atualização.</div>';
     if (!d.fila.length) return '<div class="tv-vazio">Nada urgente agora.</div>';
     return '<div class="tv-lista"><div class="tv-rola">' + d.fila.slice(0, 14).map(i => {
       const venc = i.dias <= 0;
@@ -87,12 +95,13 @@
   }
 
   function rotina(d) {
-    const h = d.hoje || { rondas: 0, conferencias: 0, auditorias: 0, a_processar: 0 };
+    const h = d.hoje;
     const sem = d.aud && d.aud.semanas ? d.aud.semanas.filter(s => s.acuracia !== null) : [], ult = sem[sem.length - 1];
     const cel = (n, r, cls = '') => `<div class="tv-c ${cls}"><b>${int(n)}</b><span>${r}</span></div>`;
-    return `<div class="tv-rotina">${cel(h.rondas, h.rondas === 1 ? 'ronda hoje' : 'rondas hoje')}${cel(h.conferencias, h.conferencias === 1 ? 'conferência' : 'conferências')}${cel(h.auditorias, h.auditorias === 1 ? 'auditoria' : 'auditorias')}${cel(h.a_processar || 0, 'a processar', h.a_processar ? 'warn' : '')}</div>
+    const resumo = h ? `<div class="tv-rotina">${cel(h.rondas, h.rondas === 1 ? 'ronda hoje' : 'rondas hoje')}${cel(h.conferencias, h.conferencias === 1 ? 'conferência' : 'conferências')}${cel(h.auditorias, h.auditorias === 1 ? 'auditoria' : 'auditorias')}${cel(h.a_processar || 0, 'a processar', h.a_processar ? 'warn' : '')}</div>` : '<div class="tv-vazio">Rotina indisponível nesta atualização.</div>';
+    return `${resumo}
       <div class="tv-conf">${d.resumo.cobertura ? `Cobertura de validade: <b>${String(d.resumo.cobertura.pct_valor).replace('.', ',')}%</b> do estoque conferido em ${d.resumo.cobertura.dias} dias${d.resumo.fila_conferencia && d.resumo.fila_conferencia[0] ? ' · próximo: <b>' + d.resumo.fila_conferencia[0].endereco + '</b>' : ''}` : ''}</div>
-      <div class="tv-conf">${ult ? `Confiança dos dados: <b>${ult.acuracia.toLocaleString('pt-BR')}%</b> na última auditoria` : 'Confiança dos dados: ainda sem auditoria concluída'}</div>`;
+      <div class="tv-conf">${ult ? `Confiança dos dados: <b>${ult.acuracia.toLocaleString('pt-BR')}%</b> na última auditoria` : d.aud ? 'Confiança dos dados: ainda sem auditoria concluída' : 'Confiança dos dados: auditoria indisponível nesta atualização'}</div>`;
   }
 
   function corpo(d, anima) {
@@ -104,7 +113,7 @@
         ${card('Muro de validade', 'itens que vencem por mês', muro(d), 2, 'b')}
         ${card('Planta da loja', 'cor = pior status · altura = valor em risco', planta(d), 3, 'c')}
         ${card('Fazer agora', 'o que mais pesa, em ordem', fazer(d), 4, 'd')}
-        ${card('Gôndolas em risco', 'valor em risco', topGondolas(d), 5, 'e')}
+        ${card('Locais em risco', 'valor em risco', topGondolas(d), 5, 'e')}
         ${card('Marcas que mais pesam', 'perda estimada', marcas(d), 6, 'f')}
         ${card('Rotina de hoje', 'rondas, conferências e auditorias', rotina(d), 7, 'g')}
       </div>`;
