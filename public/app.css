@@ -1165,3 +1165,28 @@ a, button, summary, select, label, [role=button] { -webkit-tap-highlight-color: 
 @keyframes conferindo { from { background-position: -70% 0; } to { background-position: 170% 0; } }
 @media (prefers-reduced-motion: reduce) { html.conferindo .topbar::after { animation: none; opacity: .4; } }
 @media (max-width: 900px) { html.teclado #novos { bottom: 12px; } }
+/* aviso de versão nova (public/atualiza.js): por cima, para nada mudar de lugar embaixo de quem está lendo */
+#atualizacao { position: fixed; z-index: 25; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 24px)); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; padding: 10px 14px; border-radius: 14px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shadow-2); font-size: .9rem; }
+#atualizacao button { min-height: var(--toque, 44px); }
+/* no celular fica sobre a barra do título: embaixo cobriria o botão de lançar */
+@media (max-width: 900px) {
+  #atualizacao { bottom: auto; top: calc(4px + env(safe-area-inset-top)); width: calc(100vw - 16px); max-width: none; flex-wrap: nowrap; justify-content: space-between; padding: 6px 8px 6px 12px; font-size: .82rem; line-height: 1.25; }
+  #atualizacao span { flex: 1; min-width: 0; }
+  html.teclado #atualizacao { display: none; }
+}
+.versao { margin: 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.side .versao { padding: 6px 10px 0; white-space: nowrap; }
+#versaoApp { text-align: center; margin-top: 16px; }
+@media (max-width: 900px) { .side .versao { display: none; } }
+html.trilho .side .versao { display: none; }
+/* etiquetas da Validade no mapa: botões de filtro */
+.alertas button { display: inline-flex; align-items: center; min-height: 32px; padding: 0 2px; border: 0; background: none; box-shadow: none; border-radius: 999px; cursor: pointer; }
+.alertas .pill { transition: opacity .15s; }
+.alertas.filtrando button[aria-pressed=false] .pill { filter: grayscale(.75); }
+.alertas button[aria-pressed=true] .pill { outline: 2px solid var(--ink); outline-offset: 2px; }
+.alertas button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.alertas .limpa { padding: 0 8px; color: var(--ink); font-size: 12.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 900px) { .map-key .alertas { gap: 0 2px; } .alertas button { min-height: var(--toque, 44px); padding: 0 4px; } }
+.mp-cel.fora rect { fill: var(--heat-empty); opacity: .45; }
+.gt.fora { background: var(--heat-empty); color: var(--muted); }
+.fr-mod.fora, .fr-ponta.fora { opacity: .45; }

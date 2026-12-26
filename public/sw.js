@@ -1,14 +1,20 @@
 // Guarda a casca do app para abrir sem rede. As chamadas /api nunca passam pelo cache.
-const VERSAO = 85;
+const VERSAO = 86;
 const CACHE = 'validade-v' + VERSAO;
-const CASCA = ['/', '/app.css', '/coletor.css', '/common.js', '/tema.js', '/scanner.js', '/mapa.js', '/mapa3d.js', '/geom.js', '/coletor.js', '/assistente.js', '/causa.js', '/causa.css', '/folha.js', '/folha.css', '/auditoria.js', '/ciclo/ciclo.css', '/ciclo/base.js', '/ciclo/diario.js', '/ciclo/vagacega.js', '/ciclo/placar.js', '/ciclo/memoria.js', '/ciclo/disputa.js', '/ciclo/gemeo.js', '/ciclo/alarme.js', '/ciclo/recibo.js', '/ciclo/ensaio.js', '/ciclo/validade.js', '/ciclo/tempo.js', '/ciclo/pergunta.js', '/ciclo/meta.js', '/ciclo/rede.js', '/conferencias.js', '/offline.js', '/vendor/zxing.min.js', '/rma.js', '/tv.js', '/tv.css', '/planograma.js', '/planograma.css', '/tokens.css', '/complementos.css', '/mapa-toque.css', '/lista-nota.js', '/conferencias.css', '/cadastro.js', '/estoque.js', '/dashboard.js', '/manifest.webmanifest', '/icon.svg',
+const CASCA = ['/', '/app.css', '/coletor.css', '/common.js', '/tema.js', '/scanner.js', '/mapa.js', '/mapa3d.js', '/geom.js', '/coletor.js', '/assistente.js', '/atualiza.js', '/causa.js', '/causa.css', '/folha.js', '/folha.css', '/auditoria.js', '/ciclo/ciclo.css', '/ciclo/base.js', '/ciclo/diario.js', '/ciclo/vagacega.js', '/ciclo/placar.js', '/ciclo/memoria.js', '/ciclo/disputa.js', '/ciclo/gemeo.js', '/ciclo/alarme.js', '/ciclo/recibo.js', '/ciclo/ensaio.js', '/ciclo/validade.js', '/ciclo/tempo.js', '/ciclo/pergunta.js', '/ciclo/meta.js', '/ciclo/rede.js', '/conferencias.js', '/offline.js', '/vendor/zxing.min.js', '/rma.js', '/tv.js', '/tv.css', '/planograma.js', '/planograma.css', '/tokens.css', '/complementos.css', '/mapa-toque.css', '/lista-nota.js', '/conferencias.css', '/cadastro.js', '/estoque.js', '/dashboard.js', '/manifest.webmanifest', '/icon.svg',
   '/coletor', '/redirect.js', '/briefing.js', '/briefing-semanal.js', '/conferencia.js',
   '/icones/icone-180.png', '/icones/icone-192.png', '/icones/icone-512.png',
   '/icones/icone-maskable-192.png', '/icones/icone-maskable-512.png', '/vendor/fonts/geist-latin-wght-normal.woff2', '/vendor/fonts/roboto-latin-400-normal.woff2', '/vendor/fonts/roboto-latin-500-normal.woff2', '/vendor/fonts/roboto-latin-700-normal.woff2'];
 
-// A geração nova só assume quando as abas da antiga são fechadas. Não recarrega uma conferência aberta.
+// A geração nova assume quando as abas da antiga são fechadas ou quando a única aba aberta pede (public/atualiza.js).
+// Nunca por conta própria: não recarrega uma conferência aberta.
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CASCA.map(p => new Request(p, { cache: 'reload' })))));
+});
+self.addEventListener('message', e => {
+  if (e.data !== 'assumir') return;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    .then(abas => (abas.length > 1 ? e.ports[0]?.postMessage('outras') : self.skipWaiting())));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => {

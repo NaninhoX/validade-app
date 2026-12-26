@@ -10,13 +10,13 @@ const src = fs.readFileSync(path.join(__dirname, '../public/conferencias.js'), '
 const erro = (status, dados, msg = 'recusado') => Object.assign(new Error(msg), { status, dados: { erro: msg, ...dados } });
 const pergunta = (b = {}) => erro(409, { pergunta: 'lote_diferente', candidatos: [{ id: 5, lote: 'L1' }], lote: b.lote, validade: b.validade, total: b.qtd }, 'outro lote');
 // servidor de mentira: corrigir lote, validade ou endereço sem dizer como faz a pergunta
-const padrao = (u, o) => { if (o.method === 'PUT' && !o.body.modo && (o.body.lote !== 'L1' || o.body.validade !== V || o.body.endereco !== '1-A-1') && o.body.lote !== undefined) throw pergunta(o.body); return {}; };
+const padrao = (u, o) => { if (/PUT|PATCH/.test(o.method) && !o.body.modo && (o.body.lote !== 'L1' || o.body.validade !== V || o.body.endereco !== '1-A-1') && o.body.lote !== undefined) throw pergunta(o.body); return {}; };
 
 function tela({ dados = {}, api = padrao, quem = 'ANA', online = true } = {}) {
   const enviados = [], avisos = [], confirmacoes = [], respostas = [], formularios = [];
-  const t = { dados, enviados, avisos, confirmacoes, respostas, formularios, falha: null, aceita: () => true, decide: async () => null, perguntas: [] };
+  const t = { S: null, dados, enviados, avisos, confirmacoes, respostas, formularios, falha: null, aceita: () => true, decide: async () => null, perguntas: [] };
   const S = { login: true, op: quem, identificado: true, loja: 'x' }, navigator = { onLine: online };
-  let n = 0;
+  t.S = S; let n = 0;
   const linha = () => ({ cid: 'i1', ean: EAN, qtd: 10, lote: 'L1', validade: V, endereco: '1-A-1' });
   const ctx = { S, navigator, location: { hash: '' }, agoraLoja: Date.now, agoraLojaISO: () => new Date().toISOString(), window: { addEventListener() {} }, document: {}, setInterval() {}, setTimeout() {},
     toast: m => avisos.push(m), int: String, $: () => null, Catalogo: { get: () => null }, irPara() {}, confirm: m => { confirmacoes.push(m); return t.aceita(m); },
@@ -38,7 +38,7 @@ function tela({ dados = {}, api = padrao, quem = 'ANA', online = true } = {}) {
   t.edita = async campos => { formularios.push(campos); await t.C.editaLinha('i1'); await t.assenta(); await t.sinc(); };
   t.pend = () => dados.confPendCad ?? [];
   t.fila = () => dados.confFila ?? [];
-  t.puts = () => enviados.filter(e => e[0] === 'PUT');
+  t.puts = () => enviados.filter(e => /PUT|PATCH/.test(e[0]));      // correção de linha vai por PATCH
   return t;
 }
 const pendenteDe = (quem, mais = {}) => ({ conf: 7, metodo: 'PUT', url: URL_I1, filaId: 'p-' + quem, autorFila: quem, ean: EAN, decisao: { pergunta: 'lote_diferente', candidatos: [{ id: 5 }], total: 10 },
@@ -140,10 +140,10 @@ test('linha_mudou vai para as recusadas e não é reenviado às cegas', async ()
 });
 
 test('A02 edição e remoção de ANA não tocam na correção pendente de BIA', async () => {
-  for (const [acao, api] of [['PUT', async () => ({})], ['PUT', async () => { throw erro(403, { sem_permissao: true }); }], ['DELETE', async () => ({})]]) {
+  for (const [acao, api] of [['PATCH', async () => ({})], ['DELETE', async () => { throw erro(403, { sem_permissao: true }); }]]) {
     const dados = { confPendCad: [pendenteDe('BIA')] }, intacta = JSON.stringify(dados.confPendCad);
     const a = tela({ dados, api });
-    if (acao === 'PUT') await a.edita({ qtd: '6' }); else { a.C.removeLinha('i1'); await a.assenta(); await a.sinc(); }
+    if (acao === 'PATCH') await a.edita({ qtd: '6' }); else { a.C.removeLinha('i1'); await a.assenta(); await a.sinc(); }
     assert.equal(JSON.stringify(a.pend()), intacta, acao);
     assert.deepEqual([a.enviados.at(-1)[0], a.fila()], [acao, []], 'a operação de ANA segue o caminho normal');
   }
@@ -186,4 +186,59 @@ test('falha ao gravar no aparelho não perde a correção', async () => {
     d.falha = chave; await d.C.decidePendentes().catch(() => {}); assert.ok(guardada(d) || d.puts().length, chave);
     d.falha = null; await d.sinc(); assert.deepEqual(d.puts().map(e => [e[2].edicao_id, e[2].modo]).at(-1) ?? [d.pend()[0].body.edicao_id, undefined], ['ed-ANA', chave === 'confFila' && !d.puts().length ? undefined : 'corrigir'], chave);
   }
+});
+
+// ---------- compilação 3 ----------
+const L1 = v => ({ cid: 'i1', ean: EAN, qtd: 10, lote: 'L1', validade: V, endereco: '1-A-1', versao: v });
+const comVersao = (o = {}) => { const t = tela(o); t.C.ver().rows = [L1('3.aaa')]; return t; };
+test('B08 a correção leva a versão que a pessoa via, também depois de reiniciar o aparelho', async () => {
+  const a = comVersao({ api: async () => ({ versao: '4.bbb' }) }); a.offline(); a.formularios.push({ qtd: '9' }); await a.C.editaLinha('i1');
+  assert.equal(a.fila()[0].body.versao_vista, '3.aaa'); const b = tela({ dados: a.dados, api: async () => ({ versao: '4.bbb' }) }); await b.sinc();
+  assert.deepEqual(b.enviados.map(e => [e[0], e[2].versao_vista]), [['PATCH', '3.aaa']]);
+});
+test('B08 duas correções e um desfazer seguidos no mesmo aparelho: cada resposta entrega a versão à próxima', async () => {
+  let n = 3; const a = comVersao({ api: async () => ({ versao: ++n + '.x' + n }) }); a.offline();
+  for (const qtd of ['9', '8']) { a.formularios.push({ qtd }); await a.C.editaLinha('i1'); }
+  a.C.ver().histo.push({ k: L1(), n: 3 }); a.C.desfaz(); await a.sinc();
+  assert.deepEqual(a.enviados.map(e => [e[2].qtd, e[2].versao_vista]), [[9, '3.aaa'], [8, '4.x4'], [5, '5.x5']]);
+});
+test('B08 mudança de outro aparelho no meio quebra a sequência: a segunda vai com a versão antiga e o servidor recusa', async () => {
+  const a = comVersao({ api: async () => ({ versao: '5.outra' }) }); a.offline();
+  for (const qtd of ['9', '8']) { a.formularios.push({ qtd }); await a.C.editaLinha('i1'); }
+  await a.sinc(); assert.deepEqual(a.enviados.map(e => e[2].versao_vista), ['3.aaa', '3.aaa']);
+});
+test('B08 linha criada sem rede: a leitura que sobe entrega a versão à correção que esperava; remover leva a versão no endereço', async () => {
+  const a = tela({ api: async (u, o) => (o.method === 'POST' ? { item: { client_id: 'i1', versao: '0.nasceu' } } : { versao: '1.b' }) }); a.offline();
+  a.dados.confFila = [{ conf: 7, metodo: 'POST', url: '/api/conferencias/7/itens', filaId: 'l', autorFila: 'ANA', body: { ean: EAN, qtd: 10, client_id: 'i1' } }];
+  a.formularios.push({ qtd: '9' }); await a.C.editaLinha('i1'); a.C.removeLinha('i1'); await a.sinc();
+  assert.equal(a.enviados[1][2].versao_vista, '0.nasceu'); assert.match(a.enviados[2][1], /\/itens\/i1\?versao_vista=1\.b$/);
+});
+test('M05 toda correção de linha vai por PATCH, que servidor anterior recusa inteiro', async () => {
+  for (const [campos, metodo] of [[{ qtd: '9' }, 'PATCH'], [{ lote: 'L2' }, 'PATCH'], [{ validade: V2 }, 'PATCH'], [{ endereco: '1-A-2' }, 'PATCH']]) {
+    const a = comVersao({ api: async () => ({}) }); await a.edita(campos); assert.equal(a.enviados[0][0], metodo, JSON.stringify(campos));
+  }
+});
+test('M05 servidor anterior recusa: a correção fica guardada, explicada e pode ser tentada de novo', async () => {
+  let antigo = true; const a = comVersao({ api: async (u, o) => { if (antigo && o.method === 'PATCH') throw erro(404, {}, 'rota não encontrada'); return {}; } });
+  await a.edita({ lote: 'L2', endereco: '1-A-2' }); const r = a.dados.confRecusadas; assert.equal(r.length, 1); assert.match(r[0].motivo, /versão anterior/); assert.equal(a.fila().length, 0);
+  assert.equal(r[0].o.body.lote, 'L2'); antigo = false; a.C.tentaRecusadas(); await a.sinc(); assert.equal(a.dados.confRecusadas.length, 0); assert.deepEqual(a.enviados.map(e => e[0]), ['PATCH', 'PATCH']);
+});
+// A06: `mexe` acontece com a pergunta aberta
+const aberta = async (mexe, quem = 'ANA') => {
+  const a = tela({ api: async () => ({}), dados: { confPendCad: [pendenteDe(quem)] } }); let vez = 0;
+  a.decide = async () => { if (!vez++) mexe(a); return vez > (a.limite || 1) + 1 ? null : responde; }; await a.C.decidePendentes(); await a.assenta(); return a;
+};
+test('A06 outra aba muda a quantidade com a pergunta aberta: pergunta de novo com 6 e só então envia 6', async () => {
+  const a = await aberta(t => { const l = t.dados.confPendCad; l[0].body.qtd = 6; l[0].decisao.total = 6; });
+  assert.deepEqual(a.perguntas.map(p => p.total), [10, 6]); assert.deepEqual(a.puts().map(e => e[2].qtd), [6]); assert.equal(a.pend().length, 0); assert.match(a.avisos.join(), /mudou em outra aba/);
+});
+test('A06 outra aba troca o lote ou já resolveu; troca de conta ou de loja: nada é enviado sem confirmação', async () => {
+  const lote = await aberta(t => { t.dados.confPendCad[0].body.lote = 'L9'; t.decide = async () => null; }); assert.equal(lote.puts().length, 0); assert.equal(lote.pend().length, 1);
+  const resolvida = await aberta(t => { t.dados.confPendCad = []; }); assert.equal(resolvida.puts().length, 0); assert.equal(resolvida.perguntas.length, 1);
+  for (const muda of [{ op: 'BIA' }, { loja: 'outra' }]) { const c = await aberta(t => Object.assign(t.S, muda)); assert.equal(c.puts().length, 0); assert.equal(c.pend().length, 1, JSON.stringify(muda)); }
+});
+test('A06 cancelar mantém a pendência; sessão vencida e falta de espaço não perdem a resposta', async () => {
+  const n = tela({ dados: { confPendCad: [pendenteDe('ANA')] } }); await n.C.decidePendentes(); assert.equal(n.pend().length, 1); assert.equal(n.perguntas.length, 1);
+  const s = tela({ api: async () => { throw erro(401); }, dados: { confPendCad: [pendenteDe('ANA')] } }); s.decide = async () => responde; await s.C.decidePendentes(); assert.equal(s.fila().length, 1); assert.equal(s.fila()[0].body.modo, 'corrigir');
+  const c = tela({ dados: { confPendCad: [pendenteDe('ANA')] } }); c.decide = async () => responde; c.falha = 'confFila'; await c.C.decidePendentes().catch(() => {}); assert.equal(c.pend().length, 1); assert.equal(c.puts().length, 0);
 });

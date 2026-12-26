@@ -293,3 +293,73 @@ for (const [nome, r] of Object.entries(RIVAIS)) for (const i2 of [false, true]) 
   if (x === 'ok' && y !== 'ok') assert.equal(await quantos('L2'), i2 ? 14 : 10, ctx);
   return [x, y];
 }));
+
+// ---------- 7. compilação 3: B06, B08, A04 e recusa no meio ----------
+const edita = (db, c, d, ref = 'i1', quem = 'ANA') => C.editarItem(db, c.id, ref, d, quem);
+const vende = (db, id, qtd) => S.leitura(db, { tipo: 'BAIXA', motivo: 'Venda', qtd, lote_id: id, operador: 'BIA' });
+async function duasLinhas() {                      // L1 com 10 e L2 com 4 já na loja, as duas contadas (L2 primeiro)
+  await recebe(a, 'L1', 10); await recebe(a, 'L2', 4);
+  const c = await C.abrir(a, { tipo: 'VALIDADE', operador: 'ANA' }), le = (cid, lote, qtd) => C.adicionarItem(a, c.id, { ...L(lote), qtd, client_id: cid }, 'ANA');
+  await le('i2', 'L2', 4); return { c, le, l1: await idDe('L1'), l2: await idDe('L2'), junta: { lote: 'L2', modo: 'corrigir', lote_id: await idDe('L1') } };
+}
+for (const [nome, mexe, soma] of [['venda de 2', m => vende(b, m.l2, 2), -2], ['venda das 4', m => vende(b, m.l2, 4), -4], ['recebimento de 3', () => recebe(b, 'L2', 3), 3]]) {
+  caso(`B06: ${nome} no destino, já confirmado por outra conexão entre as duas contagens: 409 e nada muda`, async () => {
+    await limpa(); const m = await duasLinhas(); await mexe(m); await m.le('i1', 'L1', 10); const antes = await saldos();
+    for (const d of [{ lote: 'L2' }, m.junta, { lote: 'L2', modo: 'novo' }]) await assert.rejects(edita(a, m.c, d), e => e.status === 409 && !e.dados?.pergunta);
+    assert.deepEqual(await saldos(), antes); await fecham(nome);
+  });
+  caso(`B06: ${nome} chega com a junção no meio: espera, e nenhuma unidade volta nem some`, async () => {
+    await limpa(); const m = await duasLinhas(); await m.le('i1', 'L1', 10); const p = barreira(a, /FROM lotes WHERE id IN .*FOR UPDATE/);
+    try {
+      const junta = edita(a, m.c, m.junta); await p.parou; let chegou = false; const outro = mexe(m).then(() => { chegou = true; });
+      await pausa(250); assert.equal(chegou, false, 'devia esperar a junção'); p.solta(); await Promise.all([junta, outro]);
+      assert.deepEqual(await saldos(), { L2: 14 + soma }); await fecham(nome);
+    } finally { p.solta(); p.tira(); }
+  });
+  caso(`B06: ${nome} e junção ao mesmo tempo`, () => rodadas(async (i, ordem) => {
+    const m = await duasLinhas(); await m.le('i1', 'L1', 10);
+    const r = resumo(await disputa(nome, ...ordem(() => edita(a, m.c, m.junta), () => mexe(m)))), s = await saldos();
+    assert.equal(r[1], 'ok'); assert.equal(Object.values(s).reduce((x, y) => x + y, 0), 14 + soma, JSON.stringify([r, s])); await fecham(nome); return r;
+  }));
+}
+caso('B08: dois aparelhos com a mesma tela: vale o primeiro, o outro recebe 409, nas duas ordens', () => rodadas(async (i, ordem) => {
+  const m = await partida(), v = (await C.detalhe(a, m.c.id)).itens[0].versao, form = { qtd: 8, lote: 'L1', validade: VALIDADE, endereco: '1-A-1' };
+  const r = resumo(await disputa('duas telas', ...ordem(() => m.corrige(a, { edicao_id: 'x' + i, qtd_vista: 10, versao_vista: v }), () => edita(b, m.c, { ...form, edicao_id: 'y' + i, qtd_vista: 10, versao_vista: v }, 'i1', i % 4 > 1 ? 'BIA' : 'ANA'))));
+  assert.deepEqual([...r].map(String).sort(), ['409', 'ok']); assert.deepEqual(await saldos(), r[0] === 'ok' ? { L2: 10 } : { L1: 8 }); await fecham('duas telas'); return r;
+}));
+async function duasConferencias() {
+  await recebe(a, 'L1', 10); await recebe(a, 'L3', 6);
+  const abre = async (op, lote, qtd) => { const c = await C.abrir(a, { tipo: 'VALIDADE', operador: op }); await C.adicionarItem(a, c.id, { ...L(lote), qtd, client_id: 'l-' + lote }, op); return c; };
+  const c1 = await abre('ANA', 'L1', 10), c2 = await abre('BIA', 'L3', 6);
+  return { um: (db, d = {}) => edita(db, c1, { qtd: 9, edicao_id: 'mesmo', ...d }, 'l-L1', 'ANA'), dois: (db, d = {}) => edita(db, c2, { qtd: 5, edicao_id: 'mesmo', ...d }, 'l-L3', 'BIA'), c1, c2 };
+}
+for (const primeiro of ['um', 'dois']) caso(`A04: o mesmo identificador em duas conferências, ${primeiro} na frente: um efeito só, e quem venceu pode repetir`, async () => {
+  await limpa(); const m = await duasConferencias(), segundo = primeiro === 'um' ? 'dois' : 'um', p = barreira(a, /INSERT INTO conferencia_ops/);
+  try {
+    const x = m[primeiro](a); await p.parou; let fim = false; const y = m[segundo](b).then(() => 'ok', e => e).finally(() => { fim = true; });
+    await pausa(250); assert.equal(fim, false, 'o segundo espera a reserva do primeiro'); p.solta(); await x; const e = await y;
+    assert.equal(e.status, 409); assert.ok(!/ANA|BIA|L1|L3/.test(e.message + JSON.stringify(e.dados || {})), 'nada da outra conta aparece');
+    assert.deepEqual(await saldos(), primeiro === 'um' ? { L1: 9, L3: 6 } : { L1: 10, L3: 5 }); assert.equal((await m[primeiro](b)).repetido, true); await assert.rejects(m[segundo](a), { status: 409 }); await fecham('A04');
+  } finally { p.solta(); p.tira(); }
+});
+caso('A04: se quem reservou foi recusado, o outro usa o identificador; leitura com o mesmo código não se perde calada', async () => {
+  await limpa(); const m = await duasConferencias(), p = barreira(a, /INSERT INTO conferencia_ops/);
+  try {
+    const x = m.um(a, { versao_vista: '9.velha' }).then(() => 'ok', e => e.status); await p.parou; const y = m.dois(b); p.solta(); assert.equal(await x, 409); await y; assert.deepEqual(await saldos(), { L1: 10, L3: 5 });
+    await assert.rejects(C.adicionarItem(a, m.c1.id, { ...L('L1'), qtd: 1, client_id: 'ed:mesmo' }, 'ANA'), { status: 409 }); await assert.rejects(C.adicionarItem(a, m.c1.id, { ...L('L1'), qtd: 1, client_id: 'l-L3' }, 'ANA'), { status: 409 });
+    await assert.rejects(m.dois(a, { qtd: 4 }), { status: 409 }); assert.deepEqual(await saldos(), { L1: 10, L3: 5 }); await fecham('A04 recusado');
+  } finally { p.solta(); p.tira(); }
+});
+caso('A04: dois identificadores iguais ao mesmo tempo, sem barreira', () => rodadas(async (i, ordem) => {
+  const m = await duasConferencias(), r = resumo(await disputa('mesmo id', ...ordem(() => m.um(a), () => m.dois(b))));
+  assert.deepEqual([...r].map(String).sort(), ['409', 'ok']); await fecham('mesmo id'); return r;
+}));
+caso('falha no meio da correção: nada fica pela metade e o identificador continua livre', async () => {
+  for (const re of [/^UPDATE conferencia_itens/, /^DELETE FROM conferencia_itens/, /^UPDATE conferencia_ops/, /^INSERT INTO eventos/]) {
+    await limpa(); const m = await duasLinhas(); await m.le('i1', 'L1', 10); const tudo = async () => JSON.stringify([await saldos(), await a.all('SELECT id, desfeito, delta FROM eventos ORDER BY id'), await a.all('SELECT * FROM conferencia_itens ORDER BY id'), await a.all('SELECT * FROM conferencia_ops ORDER BY client_id')]);
+    const antes = await tudo(), tx = a.tx, d = { ...m.junta, edicao_id: 'cai' };
+    a.tx = fn => tx(t => { for (const k of ['get', 'run']) { const f = t[k]; t[k] = (q, p) => { if (re.test(q)) throw new Error('queda simulada'); return f(q, p); }; } return fn(t); });
+    try { await assert.rejects(edita(a, m.c, d), /queda simulada/); } finally { a.tx = tx; }
+    assert.equal(await tudo(), antes, String(re)); await edita(a, m.c, d); assert.deepEqual(await saldos(), { L2: 14 }); await fecham(String(re));
+  }
+});

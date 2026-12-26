@@ -39,11 +39,25 @@ const Mapa = (() => {
     return { risco: Math.max(1, ...g.map(x => x.risco)), ocup: Math.max(1, ...g.map(x => x.qtd)), cRisco: Math.max(1, ...cel.map(x => x.risco)), cOcup: Math.max(1, ...cel.map(x => x.qtd)) };
   }
 
+  // Filtro por alerta: as etiquetas da Validade ligam e desligam. Com alguma ligada, só contam os lotes dela, e o módulo sem nenhum fica apagado.
+  M.alertas = new Set();
+  const filtrando = () => M.metric === 'status' && !emEdicao() && M.alertas.size > 0;
+  const lotesDe = x => (x.celulas ? x.celulas.flatMap(lotesDe) : x.itensEm || x.itens || []);
+  function noFiltro(x) {
+    const so = lotesDe(x || {}).filter(i => M.alertas.has(i.status));
+    return { n: so.length, pior: so.reduce((a, b) => (!a || b.dias < a.dias ? b : a), null) };
+  }
   // cor e texto de uma gôndola (ou prateleira) para a métrica atual
   function calor(x, nivelCelula) {
     const mx = maximos();
     if (!x || !x.lotes) return { vazio: true };
     let c, txt;
+    if (filtrando()) {
+      const { n, pior } = noFiltro(x);
+      if (!n) return { vazio: true, fora: true, txt: 'sem esse alerta' };
+      c = hex(pior.cor || '#94a3b8');
+      return { bg: rgb(c), ink: tinta(c), txt: pior.status, st: pior.status, n };
+    }
     switch (M.metric) {
       case 'status': c = hex(x.cor || '#94a3b8'); txt = x.pior; break;
       case 'ocup': c = rampa(OCUP, Math.sqrt(x.qtd / (nivelCelula ? mx.cOcup : mx.ocup))); txt = int(x.qtd) + ' un'; break;
@@ -103,7 +117,7 @@ const Mapa = (() => {
       const k = calor(c, true);
       const sel = M.shelf && M.shelf.g === id && M.shelf.chave === chave;
       const estilo = c && !k.vazio ? `style="fill:${k.bg}"` : '';
-      const legenda = [enderecoDe(id, chave || rotulo), nome, c ? [c.pior, c.lotes + (c.lotes > 1 ? ' lotes' : ' lote'), k.txt].filter(Boolean).join(' · ') : 'sem lotes'].filter(Boolean).join(' — ');
+      const legenda = [enderecoDe(id, chave || rotulo), nome, c ? [...new Set([k.st || c.pior, (k.n || c.lotes) + ((k.n || c.lotes) > 1 ? ' lotes' : ' lote'), k.txt])].filter(Boolean).join(' · ') : 'sem lotes'].filter(Boolean).join(' — ');
       let t = '<title>' + esc(legenda) + '</title>';
       if (texto && w >= 18 && h >= 15) {
         const cor = c && !k.vazio ? k.ink : 'var(--faint)', largura = Math.max(0, w - 8);
@@ -113,15 +127,15 @@ const Mapa = (() => {
         };
         t += linha(ponta ? rotulo : [rotulo, nome].filter(Boolean).join(' · '), y + 12, 11, 700);
         if (!ponta && h >= 30) {
-          t += linha(c ? (h >= 45 ? c.pior || '' : [c.pior, c.lotes + ' lote(s)'].filter(Boolean).join(' · ')) : 'sem lotes', y + 26, 10, 600);
-          if (c && h >= 45) t += linha(c.lotes + (c.lotes > 1 ? ' lotes · ' : ' lote · ') + k.txt, y + 40, 10, 400);
+          t += linha(c ? k.fora ? '' : (h >= 45 ? k.st || c.pior || '' : [k.st || c.pior, (k.n || c.lotes) + ' lote(s)'].filter(Boolean).join(' · ')) : 'sem lotes', y + 26, 10, 600);
+          if (c && h >= 45 && !k.fora) t += linha((k.n || c.lotes) + ((k.n || c.lotes) > 1 ? ' lotes' : ' lote') + (k.st ? '' : ' · ' + k.txt), y + 40, 10, 400);
         }
       }
-      return `<g${extra} class="mp-cel${c ? '' : ' vazia'}${sel ? ' sel' : ''}"${chave && c ? ` data-chave="${esc(chave)}" tabindex="0" role="button" aria-label="${esc(legenda)}"` : ''}><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" ${estilo}/>${t}</g>`;
+      return `<g${extra} class="mp-cel${c ? '' : ' vazia'}${k.fora ? ' fora' : ''}${sel ? ' sel' : ''}"${chave && c ? ` data-chave="${esc(chave)}" tabindex="0" role="button" aria-label="${esc(legenda)}"` : ''}><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" ${estilo}/>${t}</g>`;
     };
     if (gm.area) {   // sacaria: área livre; pallets cadastrados viram módulos
       const cf = cfgG(id), geral = d ? d.celulas.find(z => z.chave === 'geral') : null, kg = calor(geral, true);
-      let s = `<g class="mp-cel${geral ? '' : ' vazia'}${M.shelf && M.shelf.g === id && M.shelf.chave === 'geral' ? ' sel' : ''}"${geral ? ' data-chave="geral" tabindex="0" role="button"' : ''}><rect x="${ox}" y="${oy}" width="${gm.L}" height="${gm.T}" rx="6" ${geral && !kg.vazio ? `style="fill:${kg.bg}"` : ''}/>${texto ? `<text x="${ox + 10}" y="${oy + 20}" font-size="13" font-weight="700" fill="var(--faint)">Área livre${geral ? ' · sem pallet definido: ' + geral.lotes + ' lotes' : ''}</text>` : ''}</g>`;
+      let s = `<g class="mp-cel${geral ? '' : ' vazia'}${kg.fora ? ' fora' : ''}${M.shelf && M.shelf.g === id && M.shelf.chave === 'geral' ? ' sel' : ''}"${geral ? ' data-chave="geral" tabindex="0" role="button"' : ''}><rect x="${ox}" y="${oy}" width="${gm.L}" height="${gm.T}" rx="6" ${geral && !kg.vazio ? `style="fill:${kg.bg}"` : ''}/>${texto ? `<text x="${ox + 10}" y="${oy + 20}" font-size="13" font-weight="700" fill="var(--faint)">Área livre${geral ? ' · sem pallet definido: ' + geral.lotes + ' lotes' : ''}</text>` : ''}</g>`;
       for (const p of cf.pallets || []) s += cel(`P${p.id}`, ox + p.x, oy + p.y, p.c, p.l, `P${p.id}`, p.nome, false, ` data-pal="${p.id}"`);
       return s;
     }
@@ -162,8 +176,8 @@ const Mapa = (() => {
     const porId = new Map(M.data.gondolas.map(g => [g.id, g]));
     stage.innerHTML = '<div class="gridview">' + ids.map((id, i) => {
       const d = porId.get(id), h = calor(d, false), r = respGondola(id);
-      return '<button class="gt' + (h.vazio ? ' vazia' : '') + (M.sel === id ? ' sel' : '') + '" data-g="' + id + '" style="--i:' + i + ';' + (h.vazio ? '' : '--hc:' + h.bg + ';--hi:' + h.ink) + '" aria-label="Gôndola ' + id + '">' +
-        '<span class="n">' + id + '</span>' + (cfgTodas()[id] && cfgTodas()[id].nome ? '<span class="s">' + esc(cfgTodas()[id].nome) + '</span>' : '') + '<span class="t">' + (h.vazio ? 'vazia' : esc(h.txt)) + '</span>' + (d && !h.vazio ? '<span class="s">' + d.lotes + (d.lotes === 1 ? ' lote' : ' lotes') + '</span>' : '') + (r ? '<span class="r">' + esc(r) + '</span>' : '') + (d && d.vencidos ? '<span class="tag">' + d.vencidos + '</span>' : '') + '</button>';
+      return '<button class="gt' + (h.fora ? ' fora' : h.vazio ? ' vazia' : '') + (M.sel === id ? ' sel' : '') + '" data-g="' + id + '" style="--i:' + i + ';' + (h.vazio ? '' : '--hc:' + h.bg + ';--hi:' + h.ink) + '" aria-label="Gôndola ' + id + '">' +
+        '<span class="n">' + id + '</span>' + (cfgTodas()[id] && cfgTodas()[id].nome ? '<span class="s">' + esc(cfgTodas()[id].nome) + '</span>' : '') + '<span class="t">' + (h.fora || !h.vazio ? esc(h.txt) : 'vazia') + '</span>' + (d && !h.vazio ? '<span class="s">' + (h.n || d.lotes) + ((h.n || d.lotes) === 1 ? ' lote' : ' lotes') + '</span>' : '') + (r ? '<span class="r">' + esc(r) + '</span>' : '') + selo(d) + '</button>';
     }).join('') + '</div>';
     $$('.gt', stage).forEach(b => b.addEventListener('click', () => escolheGondola(+b.dataset.g)));
     const aviso = $('#orfas'); if (aviso) aviso.innerHTML = '';
@@ -326,14 +340,16 @@ const Mapa = (() => {
     if (!c || !n) return c;
     const faixas = M.data.faixas || [], cls = d => faixas.find(f => f.ate === null || f.ate === undefined || d <= f.ate) || faixas[faixas.length - 1];
     let pior = null, peso = -1, risco = 0, venc = 0, crit = 0;
+    const itensEm = [];
     for (const it of c.itens) {
       const d = it.dias - n, f = cls(d);
       if (!pior || d < pior.d) pior = { d, f };
       if (f && (f.peso || 0) > 0) risco += it.valor || 0;
       if (d <= 0) venc++; else if (d <= 30) crit++;
+      if (f) itensEm.push({ status: f.status, cor: f.cor, dias: d });
     }
     if (!pior || !pior.f) return c;
-    return { ...c, pior: pior.f.status, cor: pior.f.cor, pior_peso: pior.f.peso || 0, risco, vencidos: venc, criticos: crit, min_dias: pior.d };
+    return { ...c, itensEm, pior: pior.f.status, cor: pior.f.cor, pior_peso: pior.f.peso || 0, risco, vencidos: venc, criticos: crit, min_dias: pior.d };
   }
   const chaveDe = p => (p.tipo === 'face' ? `${p.lado}-${p.nivel}` : p.tipo === 'pallet' ? `P${p.nivel}` : p.tipo === 'ponta' ? (p.nivel ? `${p.lado}-${p.nivel}` : p.lado) : 'geral');
   // Rota do dia: módulos da fila de conferência, em ordem de caminhada (começa pelo mais importante, depois o mais perto)
@@ -361,9 +377,9 @@ const Mapa = (() => {
       const poe = (chave, lx, ly, lw, lh, n, curto, lado, baixa, pal) => {
         const c = celulaEm(chave && d ? d.celulas.find(z => z.chave === chave) : null, M.dias3d || 0), k = calor(c, true), tem = c && !k.vazio;
         caixas.push({ ...W(lx, ly, lw, lh), z: (baixa ? 8 : pal ? 120 : (cfgG(g.id).altura || alturaG)) * e, cor: tem ? k.bg : null, tinta: tem ? k.ink : null, g: g.id, chave: c ? chave : null, n: N(n[0], n[1]),
-          sel: !!(M.shelf && M.shelf.g === g.id && M.shelf.chave === chave) || (!M.shelf && M.sel === g.id), curto, l1: c ? (c.pior || '') : '', l2: c ? `${c.lotes} lote${c.lotes > 1 ? 's' : ''} · ${int(c.qtd)} un` : '',
+          sel: !!(M.shelf && M.shelf.g === g.id && M.shelf.chave === chave) || (!M.shelf && M.sel === g.id), curto, l1: c && !k.fora ? (k.st || c.pior || '') : '', l2: c ? `${c.lotes} lote${c.lotes > 1 ? 's' : ''} · ${int(c.qtd)} un` : '',
           l3: c ? [c.risco ? `Em risco ${brlK(c.risco)}` : (c.valor ? brlK(c.valor) : ''), c.dias_sem_ronda === null || c.dias_sem_ronda === undefined ? 'nunca conferido' : `conferido há ${c.dias_sem_ronda} d`].filter(Boolean).join(' · ') : '', l4: c && c.itens && c.itens[0] ? `1º: ${(c.itens[0].nome || c.itens[0].ean).slice(0, 26)} · ${c.itens[0].dias <= 0 ? 'vencido' : 'em ' + c.itens[0].dias + ' d'}` : '',
-          dicaHtml: '', face: baixa ? null : dadosFace(c, curto, (cfgG(g.id).nomes || {})[chave] || '', pal ? 'pallet' : lado === 'A' || lado === 'B' ? 'modulo' : 'ponta') });
+          dicaHtml: '', face: baixa ? null : dadosFace(c && k.st ? { ...c, pior: k.st } : c, curto, (cfgG(g.id).nomes || {})[chave] || '', pal ? 'pallet' : lado === 'A' || lado === 'B' ? 'modulo' : 'ponta') });
       };
       if (gm.area) {
         poe('geral', 0, 0, gm.L, gm.T, [0, 1], rotuloG(g.id), 'P', true);
@@ -380,7 +396,7 @@ const Mapa = (() => {
         poe(pd && pd.chave, D.ponta_p + n * D.modulo_c, yPonta, D.ponta_p, D.ponta_c, [1, 0], pt.dir, pt.dir, false);
       }
       const c = caixa(g), minhas = caixas.slice(ini), r = respGondola(g.id), resumo = d && d.lotes ? (d.risco ? brlK(d.risco) : 'ok') : '';
-      gondolas.push({ id: g.id, sel: M.sel === g.id, nome: (cfgTodas()[g.id] || {}).nome || '', cx: c.x + c.w / 2, cy: c.y + c.h / 2, tam: Math.max(c.w, c.h), topo: Math.max(...minhas.map(b => b.z)), tag: d && d.vencidos ? d.vencidos : 0, sub: [resumo, r].filter(Boolean).join(' · ') });
+      gondolas.push({ id: g.id, sel: M.sel === g.id, nome: (cfgTodas()[g.id] || {}).nome || '', cx: c.x + c.w / 2, cy: c.y + c.h / 2, tam: Math.max(c.w, c.h), topo: Math.max(...minhas.map(b => b.z)), tag: d ? (filtrando() ? noFiltro(d).n : d.vencidos) || 0 : 0, sub: [resumo, r].filter(Boolean).join(' · ') });
     }
     return { largura: L.largura, altura: L.altura, e, caixas, gondolas, rota: M.rota3d ? rota3d(caixas) : null };
   }
@@ -395,6 +411,14 @@ const Mapa = (() => {
     if (M.pendEstado) { Mapa3D.aplica(M.pendEstado); M.pendEstado = null; }
     const noLayout = new Set(layoutExibido().gondolas.map(g => g.id)), orfas = M.data.gondolas.filter(g => !noLayout.has(g.id)), aviso = $('#orfas');
     if (aviso) aviso.innerHTML = orfas.length ? `<div class="callout warn">${ico('alert')}<div>Gôndola(s) <b>${orfas.map(g => g.id).join(', ')}</b> têm estoque mas ainda não estão na planta.</div></div>` : '';
+  }
+
+  // número no canto da gôndola: vencidos, ou os lotes do alerta escolhido, na cor dele
+  function selo(d) {
+    if (!d || !filtrando()) return d && d.vencidos ? `<span class="tag">${d.vencidos}</span>` : '';
+    const { n, pior } = noFiltro(d); if (!n) return '';
+    const c = hex(pior.cor || '#94a3b8');
+    return `<span class="tag" style="background:${rgb(c)};color:${tinta(c)}">${n}</span>`;
   }
 
   function desenhaPalco() {
@@ -430,7 +454,7 @@ const Mapa = (() => {
         const d = porId.get(g.id), c = caixa(g), texto = larguraNaTela(g, kDet) >= DETALHE_PX, nome = (cfgTodas()[g.id] || {}).nome, r = respGondola(g.id);
         const resumo = d && d.lotes ? `${d.risco ? brlK(d.risco) : 'ok'}` : '';
         return `<div class="gon${selIds().includes(g.id) ? ' sel' : ''}${emEdicao() ? ' edit' : ''}${texto ? ' perto' : ''}" data-g="${g.id}" style="left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px;--i:${i}${tres ? `;--z:${altura3(d).toFixed(1)}px;--hc:${(calor(d).bg) || 'var(--heat-empty)'}` : ''}" tabindex="0" role="button" aria-label="${esc(rotuloG(g.id))}">
-          ${svgPlanta(g, d, texto)}<span class="gn"><b>${g.id}</b>${nome ? ` · ${esc(nome)}` : ''}${!texto && (resumo || r) ? `<small>${[resumo, r].filter(Boolean).map(esc).join(' · ')}</small>` : ''}</span>${d && d.vencidos ? `<span class="tag">${d.vencidos}</span>` : ''}${tres ? '<i class="w3 wf"></i><i class="w3 wl"></i>' : ''}</div>`;
+          ${svgPlanta(g, d, texto)}<span class="gn"><b>${g.id}</b>${nome ? ` · ${esc(nome)}` : ''}${!texto && (resumo || r) ? `<small>${[resumo, r].filter(Boolean).map(esc).join(' · ')}</small>` : ''}</span>${selo(d)}${tres ? '<i class="w3 wf"></i><i class="w3 wl"></i>' : ''}</div>`;
       }).join('')}</div><svg id="fluxo" class="fluxo" aria-hidden="true"></svg><svg id="alcas" class="alcas" aria-hidden="true"></svg><svg id="guias" class="guias" aria-hidden="true"></svg>`;
     if (entra3d && !matchMedia('(prefers-reduced-motion: reduce)').matches) {                 // entra de cima e inclina; as gôndolas sobem em seguida
       M.tilt = 0; aplicaCam(false);
@@ -1186,8 +1210,8 @@ const Mapa = (() => {
     const nomes = cfgG(id).nomes || {};
     const ponta = l => {
       const c = celulaPonta(d, l), k = calor(c, true), st = setor(id, l);
-      return `<button class="fr-ponta${c ? '' : ' vazia'}" ${c ? `data-chave="${esc(c.chave)}"` : 'disabled'} style="${c && !k.vazio ? `--hc:${k.bg};--hi:${k.ink}` : ''}" title="${esc(NOME_LADO[l])}${st.nome ? ' · ' + esc(st.nome) : ''}">
-        <b>${esc(l)}</b>${c ? `<span>${c.lotes}</span>` : ''}</button>`;
+      return `<button class="fr-ponta${c ? '' : ' vazia'}${k.fora ? ' fora' : ''}" ${c ? `data-chave="${esc(c.chave)}"` : 'disabled'} style="${c && !k.vazio ? `--hc:${k.bg};--hi:${k.ink}` : ''}" title="${esc(NOME_LADO[l])}${st.nome ? ' · ' + esc(st.nome) : ''}">
+        <b>${esc(l)}</b>${c ? `<span>${k.n || c.lotes}</span>` : ''}</button>`;
     };
     const modulo = m => {
       const chave = `${lado}-${m}`, c = d ? d.celulas.find(z => z.chave === chave) : null, k = calor(c, true), nome = nomes[chave];
@@ -1204,7 +1228,7 @@ const Mapa = (() => {
           <div class="fr-chips">${c.vencidos ? `<span class="fr-c bad">${c.vencidos} vencido${c.vencidos > 1 ? 's' : ''}</span>` : ''}${c.criticos ? `<span class="fr-c warn">${c.criticos} ≤ 30 d</span>` : ''}${etq ? `<span class="fr-c tag">${etq} p/ etiquetar</span>` : ''}</div>
           <div class="fr-lin xs">${c.dias_sem_ronda === null || c.dias_sem_ronda === undefined ? 'nunca conferido' : 'conferido há ' + c.dias_sem_ronda + ' d'}</div>`;
       }
-      return `<button class="fr-mod${sel ? ' sel' : ''}${c ? '' : ' vazia'}" ${c ? `data-chave="${esc(chave)}"` : 'disabled'} style="${c && !k.vazio ? `--hc:${k.bg};--hi:${k.ink}` : ''}" aria-label="${esc(enderecoDe(id, chave))}">
+      return `<button class="fr-mod${sel ? ' sel' : ''}${c ? '' : ' vazia'}${k.fora ? ' fora' : ''}" ${c ? `data-chave="${esc(chave)}"` : 'disabled'} style="${c && !k.vazio ? `--hc:${k.bg};--hi:${k.ink}` : ''}" aria-label="${esc(enderecoDe(id, chave))}">
         <div class="fr-h"><b>${m}</b><span>${esc(nome || '')}</span></div>${corpo}</button>`;
     };
     el.hidden = false;
@@ -1591,10 +1615,27 @@ const Mapa = (() => {
 
 
   // ---------- montagem ----------
+  const botoesAlerta = faixas => faixas.map(f => `<button type="button" data-alerta="${esc(f.status)}" aria-pressed="${M.alertas.has(f.status)}" title="Mostrar só ${esc(f.status)}"><span class="pill" style="${corSelo(f.cor)}">${esc(f.status)}</span></button>`).join('')
+    + (M.alertas.size ? '<button type="button" class="limpa" data-alerta="">Mostrar todos</button>' : '');
+  function ligaAlertas(v) {
+    const el = $('#mapAlertas', v); if (!el) return;
+    const marca = () => el.classList.toggle('filtrando', M.alertas.size > 0);
+    marca();
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-alerta]'); if (!b) return;
+      const a = b.dataset.alerta;
+      if (!a) M.alertas.clear(); else if (!M.alertas.delete(a)) M.alertas.add(a);
+      el.innerHTML = botoesAlerta(M.data.faixas || []); marca();
+      ([...el.querySelectorAll('[data-alerta]')].find(x => x.dataset.alerta === a) || el.querySelector('button'))?.focus({ preventScroll: true });
+      desenhaPalco(); desenhaLateral();
+    });
+  }
   function legenda() {
     const m = METRICAS[M.metric];
     if (M.metric === 'status') {
-      return `<div class="legendbar">${(M.data.faixas || []).map(f => `<span class="pill" style="${corSelo(f.cor)}">${esc(f.status)}</span>`).join('')}</div>`;
+      const faixas = M.data.faixas || [];
+      if (emEdicao()) return `<div class="legendbar">${faixas.map(f => `<span class="pill" style="${corSelo(f.cor)}">${esc(f.status)}</span>`).join('')}</div>`;
+      return `<div class="legendbar alertas" id="mapAlertas" role="group" aria-label="Filtrar o mapa por alerta">${botoesAlerta(faixas)}</div>`;
     }
     const [a, b, c2, d] = m.ramp.length === 4 ? m.ramp.map(r => r[1]) : [m.ramp[0][1], m.ramp[0][1], m.ramp[1][1], m.ramp[1][1]];
     return `<div class="legendbar"><span>${m.leg[0]}</span><span class="ramp" style="--r0:${a};--r1:${b};--r2:${c2};--r3:${d}"></span><span>${m.leg[1]}</span></div>`;
@@ -1645,6 +1686,7 @@ const Mapa = (() => {
       escolheGondola(id);
       if (M.vista === 'grade') $('#stage .gt.sel')?.scrollIntoView({ block: 'nearest' });
     });
+    ligaAlertas(v);
     $$('[data-metric]', v).forEach(b => b.addEventListener('click', () => { M.metric = b.dataset.metric; lsSet('mapaMetrica', M.metric); montaTudo(); }));
     $$('[data-vista]', v).forEach(b => b.addEventListener('click', () => { M.vista = b.dataset.vista; lsSet('mapaVista', M.vista); M.cam = null; M.entra3d = M.vista === '3d'; montaTudo(); }));
     const tl = $('#tl', v);
@@ -1707,6 +1749,7 @@ const Mapa = (() => {
     view.innerHTML = `<div class="skeleton" style="height:480px;border-radius:18px"></div>`;
     const [data, cfg] = await Promise.all([api('/api/mapa'), api('/api/config')]);
     data.faixas = cfg.faixas; setAreas(data.areas, cfg);
+    for (const a of [...M.alertas]) if (!(cfg.faixas || []).some(f => f.status === a)) M.alertas.delete(a);      // faixa renomeada ou apagada não deixa o mapa todo apagado
     M.data = data;
     if (est) { M.vista = '3d'; if (est.m) M.metric = est.m; M.sel = est.s ?? null; if (est.s !== null && est.s !== undefined && est.h) M.shelf = { g: est.s, chave: est.h }; M.pendEstado = est.c || null; }
     // layout antigo (caixas w/h fixas, sem escala): ganha a escala mediana e as caixas passam a ser derivadas das medidas em cm, mantendo o centro

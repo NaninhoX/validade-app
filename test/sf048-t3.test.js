@@ -8,7 +8,7 @@ const fonte = f => fs.readFileSync(path.join(__dirname, '../public', f), 'utf8')
 const comum = fonte('common.js'), painel = fonte('dashboard.js');
 const corta = (src, ini, fim) => { const i = src.indexOf(ini), f = src.indexOf(fim, i); assert.ok(i >= 0 && f > i, ini); return src.slice(i, f); };
 // código real: armazenamento + api() do common.js e a abertura do painel
-const CODIGO = corta(comum, 'function lsGet(', '// ---------- ícones') + '\n' + corta(painel, '(async () => {\n  for (const [id, ic]', "\nif (!window.SFApp && !document");
+const CODIGO = corta(comum, 'function lsGet(', '// ---------- ícones') + '\n' + corta(painel, '(async () => {\n  for (const [id, ic]', "\nsetInterval(() => { if (!document.hidden");
 
 const EU = { loja: 'norte', nome_loja: 'Loja Fictícia', login: true, usuario: { nome: 'ANA FICTICIA', papel: 'operador' }, operadores: [] };
 const LOCAIS = { fila: [{ id: 'f1' }], confFila: [{ id: 'c1', autorFila: 'ANA FICTICIA' }], confRondas: [{ id: 'r1' }], confPendCad: [{ id: 'p1' }], turno: { criado: 't' }, conferencias: [{ id: 'L1' }], catV: 'v1', 'kv:catalogo': [{ ean: '1' }] };

@@ -95,12 +95,12 @@ const correcao = (metodo = 'PUT', body = { qtd: 10, lote: 'L2', validade: V }, i
 const pergunta = () => { throw Object.assign(new Error('outro lote'), { status: 409, dados: { pergunta: 'lote_diferente', candidatos: [{ id: 5, lote: 'L1' }], lote: 'L2', validade: V, total: 10 } }); };
 
 test('a pergunta da correção espera no aparelho, e a resposta volta para a mesma linha', async () => {
-  const a = tela({ dados: { confFila: [correcao()] }, api: async (u, o) => (o.method === 'PUT' && !o.body.modo ? pergunta() : {}), decide: async () => ({ modo: 'corrigir', lote_id: 5 }) });
+  const a = tela({ dados: { confFila: [correcao()] }, api: async (u, o) => (/PUT|PATCH/.test(o.method) && !o.body.modo ? pergunta() : {}), decide: async () => ({ modo: 'corrigir', lote_id: 5 }) });
   await a.C.sincronizar();
   assert.equal(a.dados.confPendCad.length, 1); assert.deepEqual(a.dados.confRecusadas ?? [], [], 'não vira recusa');
   await a.C.decidePendentes();
   const [, ultimo] = a.enviados();
-  assert.deepEqual([ultimo[0], ultimo[1], ultimo[2].modo, ultimo[2].lote_id, ultimo[2].lote], ['PUT', URL_I1, 'corrigir', 5, 'L2']);
+  assert.deepEqual([ultimo[0], ultimo[1], ultimo[2].modo, ultimo[2].lote_id, ultimo[2].lote], ['PATCH', URL_I1, 'corrigir', 5, 'L2']);
   assert.deepEqual([a.dados.confPendCad, a.dados.confFila], [[], []]);
 });
 

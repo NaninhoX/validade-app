@@ -367,20 +367,24 @@ PAGINAS.retiradas = async (q, versao) => {
 const FOLGA_CARTAO = 300, PRAZO_CARTAO = 8000;
 let geralAberta = null;
 function consultaGeral(path) {
-  const c = { path, estado: 'indo', dados: null, vez: 0, avisa: null };
+  const c = { path, estado: 'indo', dados: null, vez: 0, aceita: 0, avisa: null };
   c.pede = opts => {
     const vez = ++c.vez;
     c.estado = 'indo';
-    // a resposta boa vale sempre, mesmo atrasada; falha de pedido antigo não desfaz o novo
-    const muda = estado => { if (estado !== 'ok' && (vez !== c.vez || c.estado === 'ok')) return; clearTimeout(prazo); c.estado = estado; c.avisa?.(); };
+    // a resposta atrasada ainda vale, a não ser que um pedido mais novo já tenha respondido; falha de pedido antigo não desfaz o novo
+    const muda = (estado, d) => {
+      if (estado === 'ok' ? vez < c.aceita : vez !== c.vez || c.estado === 'ok') return;
+      if (estado === 'ok') { c.aceita = vez; c.dados = d; }
+      c.estado = estado; c.avisa?.();
+    };
     const prazo = setTimeout(() => muda('falhou'), PRAZO_CARTAO);
-    return api(path, opts).then(d => { c.dados = d; muda('ok'); }, () => muda('falhou'));
+    return api(path, opts).finally(() => clearTimeout(prazo)).then(d => muda('ok', d), () => muda('falhou'));
   };
   c.pronta = c.pede();
   return c;
 }
 const semResposta = (c, chave, oque, alto) => `<div style="min-height:${alto}px">${c.estado === 'indo' ? `<p class="muted small" role="status">Consultando ${oque}…</p>`
-  : `<p class="small" role="status">Não consegui carregar ${oque}.</p><button type="button" class="sm" style="min-height:var(--toque,44px)" data-denovo="${chave}">Tentar de novo</button>`}</div>`;
+  : `<p class="small" role="status">Não consegui carregar ${oque}.</p><button type="button" class="sm" style="min-height:var(--toque,44px)" data-refaz="${chave}">Tentar de novo</button>`}</div>`;
 const regrasDe = cfg => cfg.faixas.map((f, i) => ({ ...f, inicio: Math.max(1, (cfg.faixas[i-1]?.ate ?? 0) + 1) }))
   .filter(f => f.status !== 'Vencido' && (f.ate === null || f.ate > 0) && (f.desconto > 0 || f.desconto_racao > 0 || f.categorias?.some(c => c.pct > 0)));
 const kpi = (i, rot, icone, valor, fmt, dica, cls = '', cor = 'var(--accent)', extra = '', attr = '') => `<div class="card kpi reveal ${cls}" style="--i:${i}"${attr}><div class="glow" style="background:${cor}"></div><div class="lbl">${ico(icone)}${rot}</div><div class="val" data-count="${valor}" data-fmt="${fmt}">0</div><div class="hint">${dica}</div>${extra}</div>`;
@@ -420,7 +424,7 @@ const abreNoEstoque = el => el.addEventListener('click', () => { location.hash =
 function ligaCartoes({ meu, res, qs, desenhado }) {
   const marco = $('.resumo-kpis');
   const vale = () => meu === token && marco?.isConnected;
-  const botoes = () => $$('#view [data-denovo]').forEach(b => { b.onclick = () => { const k = b.dataset.denovo; qs[k].pede({ direto: true }); qs[k].avisa(); }; });
+  const botoes = () => $$('#view [data-refaz]').forEach(b => { b.onclick = () => { const k = b.dataset.refaz; qs[k].pede({ direto: true }); qs[k].avisa(); }; });
   Object.entries(qs).forEach(([chave, c]) => {
     c.avisa = () => {
       if (!vale()) return;
@@ -1022,8 +1026,8 @@ async function mostraConectar() {
 PAGINAS.config.ligar = () => {
   ligarPlano();
   mostraConectar();
-  // no celular não há menu "Sobre": a versão fica aqui, com a compilação para quem relata um problema
-  if (window.SFApp) fetch('/versao.json').then(r => r.json()).then(v => { if (v.nome && rota.atual?.startsWith('config') && !$('#versaoApp')) view.insertAdjacentHTML('beforeend', `<p class="small muted" id="versaoApp" style="text-align:center;margin-top:16px">StockFlow ${esc(v.nome)}${v.compilacao ? ' · compilação ' + int(v.compilacao) : ''}</p>`); }).catch(() => {});
+  view.insertAdjacentHTML('beforeend', `<p class="versao" id="versaoApp">StockFlow ${esc(VERSAO_APP)}</p>`);      // no celular não há barra lateral nem menu "Sobre"
+  if (Atualiza.tem()) { view.insertAdjacentHTML('beforeend', '<p style="text-align:center;margin-top:12px"><button type="button" class="sm" id="procuraVersao">Procurar atualização</button></p>'); $('#procuraVersao').onclick = Atualiza.agora; }
   const SC = S.setCfg, sgrid = $('#setGrid');
   const nomeBonito = n => n.charAt(0) + n.slice(1).toLowerCase();
   const tem = (g, l, p) => !!(SC.setores[g] && SC.setores[g][l] && SC.setores[g][l].resp.includes(p));
@@ -1363,5 +1367,4 @@ PAGINAS.config.ligar = () => {
   rota();
   document.dispatchEvent(new Event('sf:pronto'));      // a abertura do app do celular espera por isto (mobile/src/abertura.js)
 })();
-if (!window.SFApp && !document.documentElement.hasAttribute('data-demo') && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 setInterval(() => { if (!document.hidden && (location.hash === '' || location.hash === '#/geral') && !$('#dlg').open) { S.resumo = null; Memoria.velha(); rota(QUIETO); } }, 120000);

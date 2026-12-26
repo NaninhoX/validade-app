@@ -285,3 +285,8 @@ const pill = (status, cor) => `<span class="pill" style="${corSelo(cor)}">${esc(
 const corMuro = (chave, i, corVencido) => (chave === 'Vencidos' ? corVencido : chave === 'Depois' ? '#22c55e' : i <= 1 ? '#f97316' : i === 2 ? '#eab308' : i <= 4 ? '#3b82f6' : '#06b6d4');
 const addr = (e, ok = true) => `<span class="addr${ok === false ? ' bad' : ''}" title="${esc(descEndereco(e) || 'fora do padrão')}">${esc(e || 'sem endereço')}</span>`;
 
+// ---------- versão à vista ----------
+// Uma só para site, Windows e celular, igual à de desktop/package.json (test/sf055-atualiza.test.js confere). Aparece na entrada, no fim da
+// barra lateral e em Configurações: é a das telas que estão abertas neste aparelho, que é o que interessa a quem relata um problema.
+const VERSAO_APP = '0.4.4';
+if (typeof document !== 'undefined' && document.querySelectorAll) for (const el of document.querySelectorAll('[data-versao]')) el.textContent = 'StockFlow ' + VERSAO_APP;

@@ -90,7 +90,9 @@ test('B03: programa antigo, sem identificador, também não sobrescreve; e edita
   const m = await massa(t), pedido = { lote: 'L2', qtd: 10, modo: 'novo' };
   await m.edita(pedido); await m.edita(pedido); await m.le('i3', 'L2', 3);
   await assert.rejects(m.edita(pedido), e => e.status === 409 && e.dados.linha_mudou); assert.deepEqual(await m.saldos(), { L1: 10, L2: 13 });
-  for (const qtd of [12, 9, 12]) { await m.edita({ qtd }); assert.equal((await m.saldos()).L2, qtd); }
+  for (const qtd of [12, 9, 11]) { await m.edita({ qtd }); assert.equal((await m.saldos()).L2, qtd); }
+  // compilação 3: voltar a um pedido já usado não se distingue de um reenvio atrasado. Antes passava; agora a pessoa confere (B07).
+  await assert.rejects(m.edita({ qtd: 12 }), e => e.status === 409 && e.dados.linha_mudou); assert.equal((await m.saldos()).L2, 11);
 });
 test('B03: edição que não mudava nada também não pode voltar depois', async t => {
   const m = await massa(t), nada = { qtd: 10, edicao_id: 'ed-0', qtd_vista: 10 };

@@ -131,6 +131,30 @@ const Conferencias = (() => {
     return true;
   }
 
+  // ---------- versão da linha ----------
+  // Cada correção leva a versão da linha que a pessoa via; se a linha mudou em outro aparelho, o servidor recusa em vez de desfazer.
+  // O que este aparelho mesmo mandou não conta como mudança: a resposta traz a versão nova e ela passa para o que vem atrás na fila.
+  const numV = v => (/^\d+\./.test(v || '') ? parseInt(v, 10) : -1);
+  const emSeguida = (tinha, nova) => numV(nova) === (tinha ? numV(tinha) + 1 : 0);       // sem versão: linha criada aqui, que acabou de nascer lá
+  function levaVersao(o, r) {
+    const nova = r.versao || r.item?.versao, cid = o.metodo === 'POST' ? r.linha || r.item?.client_id : /\/itens\//.test(o.url) ? cidDe(o) : null;
+    if (!nova || !cid) return;
+    const l = fila(); let mudou = false;
+    for (const x of l) {
+      if (x.filaId === o.filaId || !/\/itens\/./.test(x.url) || !mesmaConf(x.conf, o.conf) || cidDe(x) !== cid || alheia(x, autor(o)) || x.body?.modo) continue;
+      if (!emSeguida(x.body ? x.body.versao_vista : x.versao, nova)) continue;
+      if (x.body) x.body.versao_vista = nova; else x.versao = nova;
+      mudou = true;
+    }
+    if (mudou) salvaFila(l);
+    const linha = ativo && mesmaConf(ativo.id, o.conf) && ativo.rows.find(x => x.cid === cid);
+    if (linha && emSeguida(linha.versao, nova)) linha.versao = nova;
+  }
+  // Correção de linha vai por PATCH. Servidor anterior não conhece e recusa inteiro; por PUT ele aceitaria, dobrando o estoque na troca de lote
+  // e apagando leituras no reenvio.
+  const corrigeLinha = o => o.metodo === 'PUT' && /\/itens\//.test(o.url);
+  const SERVIDOR_ANTIGO = 'O servidor da loja está numa versão anterior e ainda não corrige linhas com segurança. Nada foi alterado e a correção continua guardada aqui. Depois que o servidor for atualizado, toque em tentar de novo. Com pressa, remova a linha e leia o produto outra vez';
+
   // leituras desta conferência que o servidor ainda não aceitou
   const esperando = id => [...pendDe(id), ...recusadasDe(id).map(x => x.o)].map(o => o.body?.client_id).filter(Boolean);
   // o fechamento feito sem rede não valeu: a conferência volta a aparecer aberta neste aparelho
@@ -184,8 +208,10 @@ const Conferencias = (() => {
           url = url.replace('/conferencias/' + o.conf, '/conferencias/' + sid);
         }
         try {
-          const r = await api(url, { method: o.metodo, body: o.body, tentativas: 0, operadorFila: autor(o), semRedirect: true });
+          if (o.metodo === 'DELETE' && o.versao) url += '?versao_vista=' + encodeURIComponent(o.versao);
+          const r = await api(url, { method: corrigeLinha(o) ? 'PATCH' : o.metodo, body: o.body, tentativas: 0, operadorFila: autor(o), semRedirect: true });
           Fila.sessao?.(false);
+          try { levaVersao(o, r || {}); } catch { /* sem espaço: a próxima correção só pede para conferir a linha */ }
           if (o.criar) { const m = mapaIds(); m[o.conf] = r.id; localStorage.setItem('confMapa', JSON.stringify(m)); }
           if (o.metodo === 'DELETE') { const l = pendCad(), resto = l.filter(p => !(p.metodo === 'PUT' && naLinha(p, o) && !alheia(p, autor(o)))); if (resto.length < l.length) salvaPendCad(resto); }
           confirmaEnvio(o);
@@ -209,8 +235,9 @@ const Conferencias = (() => {
             const l = pendCad(); l.push({ ...o, body: { ...o.body, ean: o.ean, client_id: decodeURIComponent(o.url.split('/').pop()) }, decisao: e.dados }); salvaPendCad(l);
             if (ativo && mesmaConf(ativo.id, o.conf)) setTimeout(decidePendentes, 0);
           } else {
-            const l = recusadas(); l.push({ o, motivo: e.message, em: agoraLoja() }); salvaRecusadas(l);
-            toast(e.message, 'bad', 6000);
+            const motivo = e.status === 404 && corrigeLinha(o) && /rota não encontrada/i.test(e.message) ? SERVIDOR_ANTIGO : e.message;
+            const l = recusadas(); l.push({ o, motivo, em: agoraLoja() }); salvaRecusadas(l);
+            toast(motivo, 'bad', 6000);
             if (ativo && mesmaConf(ativo.id, o.conf)) ativo.sujo = true;           // só leitura recusada suja a lista (ir para a espera não é recusa)
           }
           confirmaEnvio(o);
@@ -264,13 +291,17 @@ const Conferencias = (() => {
     const a = ativo;
     if (!a) return;
     const chave = o => [o.body.ean, o.body.lote || '', o.body.validade || '', o.body.endereco || '', o.metodo === 'PUT' ? o.body.client_id : ''].join('|');
-    const minhas = () => pendDecide(a.id).filter(o => !alheia(o));
-    for (const k of [...new Set(minhas().map(chave))]) {
-      const primeira = minhas().find(o => chave(o) === k);
-      if (!primeira) continue;
+    const minhas = () => pendDecide(a.id).filter(o => !alheia(o)), adiadas = new Set(), sessao = () => JSON.stringify([S.op, S.loja, S.identificado]), de = sessao();
+    for (;;) {
+      const primeira = minhas().find(o => !adiadas.has(chave(o)));
+      if (!primeira) break;
+      const k = chave(primeira), vista = JSON.stringify(minhas().filter(o => chave(o) === k));
       const total = minhas().filter(o => chave(o) === k).reduce((s, o) => s + (o.metodo === 'PUT' ? o.decisao.total ?? o.body.qtd : o.body.qtd || 1), 0);
       const r = await CadProduto.decide({ nome: nomeDe(primeira.body.ean), dados: { ...primeira.decisao, total, correcao: primeira.metodo === 'PUT' } });
-      if (!r) continue;
+      if (ativo !== a || sessao() !== de) return;                          // outra pessoa, outra loja ou outra tela: a resposta não vale para o que está aberto
+      if (!r) { adiadas.add(k); continue; }
+      // outra aba mudou ou resolveu a correção com a pergunta aberta: só vale o que a pessoa leu na pergunta
+      if (JSON.stringify(minhas().filter(o => chave(o) === k)) !== vista) { toast('Esta correção mudou em outra aba. Confira de novo antes de responder.', 'bad', 6000); continue; }
       const resto = [];
       for (const o of pendCad()) {
         if (!(mesmaConf(o.conf, a.id) && o.decisao && chave(o) === k && !alheia(o) && !cancelada(o))) { resto.push(o); continue; }
@@ -282,7 +313,7 @@ const Conferencias = (() => {
     await drena();
   }
   // O estoque mudou depois da leitura: reenviar a mesma leitura seria recusado sempre.
-  const venceu = x => /^a linha mudou|(saldo|lote|layout da loja) mudou|layout da loja moveu/i.test(x.motivo || '');
+  const venceu = x => /^a linha mudou|^este identificador|(saldo|lote|layout da loja|destino) mudou|layout da loja moveu/i.test(x.motivo || '');
   const tentaRecusadas = () => { const a = ativo; if (!a) return; const resto = []; for (const x of recusadas()) { if (mesmaConf(x.o.conf, a.id) && !venceu(x) && !alheia(x.o)) empilha(x.o); else resto.push(x); } salvaRecusadas(resto); drena(); };
   const descartaRecusadas = () => {
     const a = ativo; if (!a) return;
@@ -304,7 +335,7 @@ const Conferencias = (() => {
   const chaveLinha = x => [x.ean, x.lote || '', x.validade || '', x.endereco || ''].join('|');
 
   function paraLocal(d) {
-    return d.itens.map(i => ({ cid: i.client_id || String(i.id), id: i.id, ean: i.ean, nome: i.nome, qtd: i.qtd, lote: i.lote, validade: i.validade, endereco: i.endereco, esperado: i.esperado, por: i.por || {}, t: Date.parse(i.atualizado_em || i.criado_em) || 0 }));
+    return d.itens.map(i => ({ cid: i.client_id || String(i.id), id: i.id, ean: i.ean, nome: i.nome, qtd: i.qtd, lote: i.lote, validade: i.validade, endereco: i.endereco, esperado: i.esperado, versao: i.versao, por: i.por || {}, t: Date.parse(i.atualizado_em || i.criado_em) || 0 }));
   }
 
   // Outras pessoas bipando na mesma conferência: a cada poucos segundos traz o que mudou, desde que este aparelho não tenha nada na fila
@@ -315,7 +346,7 @@ const Conferencias = (() => {
     try {
       const d = await api('/api/conferencias/' + a.id, { tentativas: 0 });
       if (ativo !== a || temPend(a.id)) return;
-      const assina = rs => JSON.stringify(rs.map(r => [r.cid, r.qtd, r.lote, r.validade, r.endereco]));
+      const assina = rs => JSON.stringify(rs.map(r => [r.cid, r.qtd, r.lote, r.validade, r.endereco, r.versao]));
       if (d.conferencia.fechada_em) { toast('Esta conferência foi finalizada por outra pessoa.', '', 4000); setTimeout(() => location.reload(), 1500); a.c.aberta = false; return; }
       const novas = paraLocal(d);
       if (assina(novas) === assina(a.rows) && !d.conferencia.fechada_em === !!a.c.aberta) { a.c = d.conferencia; contador(); return; }
@@ -689,8 +720,8 @@ const Conferencias = (() => {
     a.histo.pop();
     if (!linha) return false;
     const vista = linha.qtd, nova = vista - h.n;
-    if (nova <= 0) { a.rows = a.rows.filter(x => x !== linha); empilha({ conf: a.id, metodo: 'DELETE', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(linha.cid)}`, body: undefined }); }
-    else { linha.qtd = nova; linha.t = Date.now(); corrige({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(linha.cid)}`, ean: linha.ean, antes: { qtd: vista }, body: { qtd: nova, operador: op(), edicao_id: uuid(), qtd_vista: vista } }); }
+    if (nova <= 0) { a.rows = a.rows.filter(x => x !== linha); empilha({ conf: a.id, metodo: 'DELETE', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(linha.cid)}`, body: undefined, versao: linha.versao }); }
+    else { linha.qtd = nova; linha.t = Date.now(); corrige({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(linha.cid)}`, ean: linha.ean, antes: { qtd: vista }, body: { qtd: nova, operador: op(), edicao_id: uuid(), qtd_vista: vista, versao_vista: linha.versao } }); }
     const ant = a.histo[a.histo.length - 1];
     const l2 = ant && a.rows.find(r => chaveLinha(r) === chaveLinha(ant.k));
     a.ultimo = l2 ? { ...ant.k, total: l2.qtd } : null;
@@ -711,7 +742,7 @@ const Conferencias = (() => {
     if (!d) return;
     const qtd = Number(d.qtd);
     if (!Number.isInteger(qtd) || qtd < 1) { toast('Quantidade inválida', 'bad'); return; }
-    const body = { qtd, operador: op(), edicao_id: uuid(), qtd_vista: vista };
+    const body = { qtd, operador: op(), edicao_id: uuid(), qtd_vista: vista, versao_vista: r.versao };
     if (a.c.tipo === 'VALIDADE') {
       const v = parseData(d.validade); if (!v) { toast('Validade inválida', 'bad'); return; }
       body.lote = d.lote.trim().toUpperCase() || 'S/L'; body.validade = v;
@@ -730,7 +761,7 @@ const Conferencias = (() => {
     const a = ativo, r = a.rows.find(x => x.cid === cid);
     if (!r || linhaDeOutro(r) || !confirm(`Remover ${r.nome || r.ean} (${r.qtd}) da conferência?`)) return;
     a.rows = a.rows.filter(x => x !== r);
-    empilha({ conf: a.id, metodo: 'DELETE', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(cid)}`, body: undefined });
+    empilha({ conf: a.id, metodo: 'DELETE', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(cid)}`, body: undefined, versao: r.versao });
     desenha(); drena();
   }
 
@@ -913,7 +944,7 @@ const Conferencias = (() => {
           abreForm(`<div class="gav-fn">${esc(r.nome || r.ean)}<small>corrigir a quantidade desta linha</small></div><div class="gav-fc"><label>Quantidade<input id="gfQ" inputmode="numeric" value="${mostrada}"></label></div><div class="gav-fb"><button data-x>Cancelar</button><button class="primary" data-ok>Salvar</button></div>`,
             form => {
               const q = Number($('#gfQ', form).value); if (!Number.isInteger(q) || q < 1) { toast('Quantidade inválida', 'bad', 2500); return false; }
-              r.qtd = q; r.t = Date.now(); a.histo = []; corrige({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(r.cid)}`, ean: r.ean, antes: { qtd: mostrada }, body: { qtd: q, operador: op(), edicao_id: uuid(), qtd_vista: vista } }); desenha(); drena(); resumo();
+              r.qtd = q; r.t = Date.now(); a.histo = []; corrige({ conf: a.id, metodo: 'PUT', url: `/api/conferencias/${a.id}/itens/${encodeURIComponent(r.cid)}`, ean: r.ean, antes: { qtd: mostrada }, body: { qtd: q, operador: op(), edicao_id: uuid(), qtd_vista: vista, versao_vista: r.versao } }); desenha(); drena(); resumo();
             }, () => {});
           $('#gfQ', g).focus(); $('#gfQ', g).select();
         }
